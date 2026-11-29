@@ -1,0 +1,392 @@
+using ParquetNeo.Compression;
+using ParquetNeo.Compression.Lz4;
+using ParquetNeo.Compression.Snappy;
+using ParquetNeo.Compression.Zstd;
+
+namespace ParquetNeo.Gui.Data;
+
+/// <summary>What is in a cell that is asked for.</summary>
+internal enum CellState
+{
+    /// <summary>The cell has a value, which is its text.</summary>
+    Value,
+
+    /// <summary>The cell is null.</summary>
+    Null,
+
+    /// <summary>The values of the cell are being read from the file.</summary>
+    Loading,
+
+    /// <summary>The values of the cell could not be read; the text says why.</summary>
+    Error,
+
+    /// <summary>There is no such cell.</summary>
+    None,
+}
+
+/// <summary>A cell as text, and what that text is.</summary>
+internal readonly record struct Cell(string? Text, CellState State);
+
+/// <summary>
+/// An opened Parquet file, for a grid to show. Opening reads the footer and nothing else: the columns, the row groups and the statistics
+/// are known at once. A cell is read from the file when the grid asks for it (<see cref="Request"/>), by a few threads that each read
+/// whole columns of a row group into compact arrays; those are kept in memory under a budget, and what is on the screen is never let go.
+/// </summary>
+internal sealed class ParquetDocument : IDisposable
+{
+    /// <summary>The bytes of chunks kept in memory when nothing says otherwise.</summary>
+    public const long DefaultCacheBytes = 256L * 1024 * 1024;
+
+    private const int MaxWorkers = 4;
+
+    private readonly Lock _gate = new();
+    private readonly CancellationTokenSource _stop = new();
+    private static readonly ParquetReaderOptions ReaderOptions = new() { Codecs = new CodecRegistry().AddSnappy().AddZstd().AddLz4Raw() };
+
+    private readonly ParquetFileReader _file;
+    private readonly ChunkCache _cache;
+    private readonly Dictionary<int, ColumnStats> _stats = [];
+    private readonly HashSet<int> _statsStarted = [];
+    private readonly HashSet<ChunkKey> _inFlight = [];
+    private IReadOnlySet<ChunkKey> _wanted = new HashSet<ChunkKey>();
+    private ChunkKey[] _order = [];
+    private (int, int, int, int, int) _lastRequest = (-1, -1, -1, -1, 0);
+    private int _workers;
+    private bool _disposed;
+
+    private ParquetDocument(string path, ParquetFileReader file, long fileSize, long cacheBytes)
+    {
+        Path = path;
+        _file = file;
+        FileSize = fileSize;
+        _cache = new ChunkCache(cacheBytes);
+        Columns = file.Schema.Columns.Select(node => new ColumnDescription(node)).ToArray();
+        GroupStarts = new long[file.RowGroupCount + 1];
+        for (int group = 0; group < file.RowGroupCount; group++)
+        {
+            GroupStarts[group + 1] = GroupStarts[group] + file.Metadata.RowGroups[group].NumRows;
+        }
+    }
+
+    /// <summary>Raised, on any thread, when something that the grid shows has changed: a chunk was read, or statistics were worked out.</summary>
+    public event Action? Changed;
+
+    public string Path { get; }
+
+    public long FileSize { get; }
+
+    /// <summary>The columns: the leaves of the schema.</summary>
+    public IReadOnlyList<ColumnDescription> Columns { get; }
+
+    /// <summary>Where each row group starts among the rows of the file, and the number of rows at the end.</summary>
+    public long[] GroupStarts { get; }
+
+    public long RowCount => GroupStarts[^1];
+
+    public int RowGroupCount => _file.RowGroupCount;
+
+    public string? CreatedBy => _file.Metadata.CreatedBy;
+
+    public int FormatVersion => _file.Metadata.Version;
+
+    /// <summary>The key and value pairs that the writer put in the file.</summary>
+    public IReadOnlyList<(string Key, string? Value)> GetKeyValueMetadata() =>
+        (_file.Metadata.KeyValueMetadata ?? []).Select(pair => (pair.Key, pair.Value)).ToArray();
+
+    /// <summary>The bytes the chunks in memory take.</summary>
+    public long CacheBytes => _cache.Bytes;
+
+    /// <summary>The bytes the chunks in memory are kept under, unless they are on the screen.</summary>
+    public long CacheBudget
+    {
+        get => _cache.Budget;
+        set => _cache.Budget = value;
+    }
+
+    /// <summary>How many chunks are being read, or waiting to be.</summary>
+    public int Loading
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _order.Count(key => !_cache.Contains(key));
+            }
+        }
+    }
+
+    /// <summary>Opens a file: reads its footer, and nothing of its data.</summary>
+    public static ParquetDocument Open(string path, long cacheBytes = DefaultCacheBytes)
+    {
+        var info = new FileInfo(path);
+        var file = OpenReader(path);
+        try
+        {
+            return new ParquetDocument(path, file, info.Length, cacheBytes);
+        }
+        catch
+        {
+            file.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>The row group a row is in.</summary>
+    public int GroupOf(long row) => GroupOf(GroupStarts, row);
+
+    /// <summary>The row group a row is in, from where each starts (and the number of rows at the end).</summary>
+    internal static int GroupOf(long[] groupStarts, long row)
+    {
+        int index = Array.BinarySearch(groupStarts, row);
+        if (index < 0)
+        {
+            return ~index - 1;
+        }
+
+        // Row groups with no rows start where the next one does: the row is in the last of them, which is the one that has it.
+        while (index + 1 < groupStarts.Length && groupStarts[index + 1] == row)
+        {
+            index++;
+        }
+
+        return Math.Min(index, groupStarts.Length - 2);
+    }
+
+    /// <summary>The cell of a row and a column, as it is now: <see cref="CellState.Loading"/> when its values have still to be read.</summary>
+    public Cell Cell(long row, int column)
+    {
+        if (row < 0 || row >= RowCount || column < 0 || column >= Columns.Count)
+        {
+            return new Cell(null, CellState.None);
+        }
+
+        int group = GroupOf(row);
+        if (!_cache.TryGet(new ChunkKey(group, column), out var chunk))
+        {
+            return new Cell(null, CellState.Loading);
+        }
+
+        string? text = chunk.Cell((int)(row - GroupStarts[group]));
+        if (chunk.IsError)
+        {
+            return new Cell(text, CellState.Error);
+        }
+
+        return text is null ? new Cell(null, CellState.Null) : new Cell(text, CellState.Value);
+    }
+
+    /// <summary>The whole text of a cell (the cell is cut at some characters), or <c>null</c> when it is null or not read.</summary>
+    public string? FullText(long row, int column)
+    {
+        int group = GroupOf(row);
+        return row >= 0 && row < RowCount && _cache.TryGet(new ChunkKey(group, column), out var chunk)
+            ? chunk.Cell((int)(row - GroupStarts[group]), maxChars: 64 * 1024)
+            : null;
+    }
+
+    /// <summary>
+    /// Says which cells are on the screen, so that the chunks they are in are read (the ones that are not in memory) and kept. The chunks of the
+    /// next row group in the direction of the scrolling are read after them, when there is room in the budget.
+    /// </summary>
+    /// <param name="firstRow">The first row on the screen.</param>
+    /// <param name="lastRow">The last row on the screen.</param>
+    /// <param name="firstColumn">The first column on the screen.</param>
+    /// <param name="lastColumn">The last column on the screen.</param>
+    /// <param name="direction">Which way the grid scrolled last: forward (positive) or back.</param>
+    public void Request(long firstRow, long lastRow, int firstColumn, int lastColumn, int direction = 1)
+    {
+        if (RowCount == 0 || Columns.Count == 0 || _disposed)
+        {
+            return;
+        }
+
+        int firstGroup = GroupOf(Math.Clamp(firstRow, 0, RowCount - 1));
+        int lastGroup = GroupOf(Math.Clamp(lastRow, 0, RowCount - 1));
+        firstColumn = Math.Clamp(firstColumn, 0, Columns.Count - 1);
+        lastColumn = Math.Clamp(lastColumn, firstColumn, Columns.Count - 1);
+
+        // The grid asks at every frame: what it asked for the last time is already being read or in memory.
+        var request = (firstGroup, lastGroup, firstColumn, lastColumn, Math.Sign(direction));
+        if (request == _lastRequest)
+        {
+            return;
+        }
+
+        _lastRequest = request;
+
+        var order = new List<ChunkKey>();
+        var wanted = new HashSet<ChunkKey>();
+        for (int group = firstGroup; group <= lastGroup; group++)
+        {
+            for (int column = firstColumn; column <= lastColumn; column++)
+            {
+                var key = new ChunkKey(group, column);
+                order.Add(key);
+                wanted.Add(key);
+                _cache.Touch(key);
+            }
+        }
+
+        int ahead = direction >= 0 ? lastGroup + 1 : firstGroup - 1;
+        if (ahead >= 0 && ahead < RowGroupCount && _cache.Bytes < _cache.Budget / 2)
+        {
+            for (int column = firstColumn; column <= lastColumn; column++)
+            {
+                order.Add(new ChunkKey(ahead, column));
+            }
+        }
+
+        lock (_gate)
+        {
+            _order = order.ToArray();
+            _wanted = wanted;
+            int pending = _order.Count(key => !_cache.Contains(key) && !_inFlight.Contains(key));
+            for (; pending > 0 && _workers < MaxWorkers; pending--)
+            {
+                _workers++;
+                _ = Task.Run(Work, _stop.Token);
+            }
+        }
+    }
+
+    /// <summary>The statistics of a column, from the footer; <c>null</c> while they are being worked out, which is started by the first call.</summary>
+    public ColumnStats? StatsOf(int column)
+    {
+        lock (_gate)
+        {
+            if (_stats.TryGetValue(column, out var stats))
+            {
+                return stats;
+            }
+
+            if (!_statsStarted.Add(column))
+            {
+                return null;
+            }
+        }
+
+        _ = Task.Run(() =>
+        {
+            ColumnStats stats;
+            try
+            {
+                lock (_file)
+                {
+                    if (_disposed)
+                    {
+                        return;
+                    }
+
+                    stats = ColumnStats.Compute(_file, Columns[column]);
+                }
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                stats = ColumnStats.Unavailable;
+            }
+
+            lock (_gate)
+            {
+                _stats[column] = stats;
+            }
+
+            Changed?.Invoke();
+        }, _stop.Token);
+        return null;
+    }
+
+    public void Dispose()
+    {
+        lock (_gate)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            _order = [];
+        }
+
+        _stop.Cancel();
+        lock (_file)
+        {
+            _file.Dispose();
+        }
+
+        _cache.Clear();
+        _stop.Dispose();
+    }
+
+    /// <summary>Opens the file with a stream of its own, so that readers that work at the same time do not share a position.</summary>
+    private static ParquetFileReader OpenReader(string path)
+    {
+        var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, bufferSize: 64 * 1024, FileOptions.RandomAccess);
+        try
+        {
+            return ParquetFileReader.Open(stream, ReaderOptions);
+        }
+        catch
+        {
+            stream.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>A worker: reads the chunks that are wanted, one after the other, with a reader of its own, until there are none.</summary>
+    private void Work()
+    {
+        ParquetFileReader? reader = null;
+        try
+        {
+            while (true)
+            {
+                ChunkKey key;
+                lock (_gate)
+                {
+                    var next = _order.Cast<ChunkKey?>().FirstOrDefault(candidate => !_cache.Contains(candidate!.Value) && !_inFlight.Contains(candidate.Value));
+                    if (next is null || _disposed)
+                    {
+                        _workers--;
+                        return;
+                    }
+
+                    key = next.Value;
+                    _inFlight.Add(key);
+                }
+
+                ColumnChunk chunk;
+                try
+                {
+                    reader ??= OpenReader(Path);
+                    chunk = ChunkLoader.Load(reader, key.Group, Columns[key.Column], _stop.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                    chunk = ColumnChunk.Failed("cancelled");
+                }
+                catch (Exception exception) when (exception is not OutOfMemoryException)
+                {
+                    chunk = ColumnChunk.Failed(exception.Message);
+                }
+
+                IReadOnlySet<ChunkKey> wanted;
+                lock (_gate)
+                {
+                    wanted = _wanted;
+                    _inFlight.Remove(key);
+                }
+
+                if (!_disposed)
+                {
+                    _cache.Add(key, chunk, wanted);
+                    Changed?.Invoke();
+                }
+            }
+        }
+        finally
+        {
+            reader?.Dispose();
+        }
+    }
+}
