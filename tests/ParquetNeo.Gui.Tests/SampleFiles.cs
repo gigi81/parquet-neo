@@ -56,15 +56,23 @@ public sealed class TempFolder : IDisposable
     public void Dispose() => Directory.Delete(_path, recursive: true);
 
     /// <summary>Writes rows to a file, in row groups of <paramref name="rowGroupSize"/>.</summary>
-    public string Write<T>(string name, IEnumerable<T> rows, int rowGroupSize = 100, CompressionCodec compression = CompressionCodec.Uncompressed)
+    public string Write<T>(string name, IEnumerable<T> rows, int rowGroupSize = 100, CompressionCodec compression = CompressionCodec.Uncompressed, ParquetWriterOptions? writer = null)
     {
         string path = File(name);
         using var stream = System.IO.File.Create(path);
         ParquetSerializer.Serialize(rows, stream, new ParquetSerializerOptions
         {
             RowGroupSize = rowGroupSize,
-            Writer = new ParquetWriterOptions { Compression = compression },
+            Writer = writer ?? new ParquetWriterOptions { Compression = compression },
         });
+        return path;
+    }
+
+    /// <summary>A file with an INT96 timestamp (the deprecated one of Impala, Hive and older Spark), which ParquetNeo reads but cannot write: made by pyarrow.</summary>
+    public string WriteInt96(string name)
+    {
+        string path = File(name);
+        System.IO.File.WriteAllBytes(path, Convert.FromBase64String("UEFSMRUEFSAVIEwVCBUAEgAAAQAAAAIAAAADAAAABAAAABUAFRQVFCwVCBUQFQYVBhwAAAACAAAACAECA+QAFQQVSBVITBUGFQASAAAAylsHAAAAAOKEJQAAAAAAAAAAAIw9JQAAUjnb9ygAAMyTJQAVABUUFRQsFQgVEBUGFQYcAAAAAgAAAAMNAgMkABUEGTw1ABgGc2NoZW1hFQQAFQIlAhgCaWQAFQYlAhgGbGVnYWN5ABYIGRwZLCYAHBUCGTUABhAZGAJpZBUAFggWdhZ2JkQmCCksFQQVABUCABUAFRAVAgA8KQYZJgAIAAAAJgAcFQYZNQAGEBkYBmxlZ2FjeRUAFggWngEWngEm4gEmfiksFQQVABUCABUAFRAVAgA8KQYZJgIGAAAAFpQCFggmCBaUAgAZHBgMQVJST1c6c2NoZW1hGPgBLy8vLy83QUFBQUFRQUFBQUFBQUtBQXdBQmdBRkFBZ0FDZ0FBQUFBQkJBQU1BQUFBQ0FBSUFBQUFCQUFJQUFBQUJBQUFBQUlBQUFCTUFBQUFCQUFBQU16Ly8vOEFBQUVLRUFBQUFDQUFBQUFFQUFBQUFBQUFBQVlBQUFCc1pXZGhZM2tBQUFBQUJnQUlBQVlBQmdBQUFBQUFBZ0FRQUJRQUNBQUdBQWNBREFBQUFCQUFFQUFBQUFBQUFRSVFBQUFBSEFBQUFBUUFBQUFBQUFBQUFnQUFBR2xrQUFBSUFBd0FDQUFIQUFnQUFBQUFBQUFCSUFBQUFBPT0AGCBwYXJxdWV0LWNwcC1hcnJvdyB2ZXJzaW9uIDI2LjAuMRksHAAAHAAAAOABAABQQVIx"));
         return path;
     }
 
@@ -97,4 +105,24 @@ public sealed class Nested
     public Dictionary<string, int>? Props { get; set; }
 
     public List<Address>? Places { get; set; }
+}
+
+/// <summary>A row with long lists, whose cells are cut.</summary>
+public sealed class Wide
+{
+    public int Id { get; set; }
+
+    public List<string> Words { get; set; } = [];
+}
+
+/// <summary>A row for the encodings that Parquet has besides PLAIN.</summary>
+public sealed class Encoded
+{
+    public long Id { get; set; }
+
+    public string Text { get; set; } = "";
+
+    public string Word { get; set; } = "";
+
+    public double Value { get; set; }
 }
