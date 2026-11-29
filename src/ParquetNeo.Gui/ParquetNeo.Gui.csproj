@@ -24,7 +24,11 @@
     <PackageReference Include="Avalonia.Desktop" />
     <PackageReference Include="Avalonia.Themes.Fluent" />
     <PackageReference Include="Avalonia.Fonts.Inter" />
-    <ProjectReference Include="..\ParquetNeo.All\ParquetNeo.All.csproj" />
+    <!-- Only what it uses: the reader, and the codecs to read the files of any writer. -->
+    <ProjectReference Include="..\ParquetNeo\ParquetNeo.csproj" />
+    <ProjectReference Include="..\ParquetNeo.Compression.Snappy\ParquetNeo.Compression.Snappy.csproj" />
+    <ProjectReference Include="..\ParquetNeo.Compression.Lz4\ParquetNeo.Compression.Lz4.csproj" />
+    <ProjectReference Include="..\ParquetNeo.Compression.Zstd\ParquetNeo.Compression.Zstd.csproj" />
   </ItemGroup>
 
   <ItemGroup>

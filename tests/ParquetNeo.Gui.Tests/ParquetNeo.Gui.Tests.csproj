@@ -13,6 +13,8 @@
     <PackageReference Include="Avalonia.Headless" />
     <PackageReference Include="Avalonia.Skia" />
     <ProjectReference Include="..\..\src\ParquetNeo.Gui\ParquetNeo.Gui.csproj" />
+    <!-- To write the files of the tests. -->
+    <ProjectReference Include="..\..\src\ParquetNeo.Serialization\ParquetNeo.Serialization.csproj" />
   </ItemGroup>
 
 </Project>

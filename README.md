@@ -233,7 +233,7 @@ while (reader.Read())
 | `src/ParquetNeo.Storage.S3`, `src/ParquetNeo.Storage.AzureBlobs` | Reading files from Amazon S3 and Azure Blob Storage (they implement `IParquetStorage` of `ParquetNeo`) |
 | `src/ParquetNeo.Extensions.DependencyInjection` | `AddParquetNeoMetrics()` and `AddParquetNeoTracing()` for dependency injection |
 | `src/ParquetNeo.OpenTelemetry` | `AddParquetNeoInstrumentation()` for OpenTelemetry |
-| `src/ParquetNeo.Gui` | A cross-platform [Avalonia](https://avaloniaui.net/) viewer for Parquet files, on `ParquetNeo.All`: statistics of the columns from the footer, rows read on demand into a virtual grid (an application, not a package) |
+| `src/ParquetNeo.Gui` | A cross-platform [Avalonia](https://avaloniaui.net/) viewer for Parquet files, on `ParquetNeo` and the codec packages: statistics of the columns from the footer, rows read on demand into a virtual grid (an application, not a package) |
 | `src/ParquetNeo.Enums` | The enumerations (the types of the Parquet format, and the options that name a choice), all in the `ParquetNeo` namespace |
 | `tests/ParquetNeo.Tests` | Unit tests of `ParquetNeo` ([TUnit](https://tunit.dev/)) |
 | `tests/ParquetNeo.Linq.Tests` | Unit tests of `ParquetNeo.Linq`: results against LINQ to objects, random predicates, plans, directories |

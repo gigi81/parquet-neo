@@ -1,6 +1,6 @@
 # ParquetNeo.Gui: a desktop viewer
 
-`ParquetNeo.Gui` is a Parquet viewer for Windows, macOS and Linux, built with [Avalonia](https://avaloniaui.net/) on `ParquetNeo.All`. It is
+`ParquetNeo.Gui` is a Parquet viewer for Windows, macOS and Linux, built with [Avalonia](https://avaloniaui.net/) on `ParquetNeo` and the Snappy, LZ4 and Zstandard codec packages. It is
 made to open files that are too big to look at any other way: it opens at once, shows what the file says about each column at the top, and
 reads rows only when you scroll to them.
 
