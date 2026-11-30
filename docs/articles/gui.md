@@ -15,6 +15,18 @@ dotnet run --project src/ParquetNeo.Gui -c Release                       # then 
 dotnet run --project src/ParquetNeo.Gui -c Release -- path/to/file.parquet
 ```
 
+### A Windows build to download
+
+Every run of CI (on a pull request, and on `main`) builds the viewer for Windows and keeps it as a download, so that it can be tried without building anything:
+
+1. On GitHub, open the run (Actions, CI), and download from *Artifacts* the `ParquetNeo.Gui-<version>-win-x64.zip` (`win-arm64` for a processor that is ARM).
+2. Unzip it anywhere and run `ParquetNeo.Gui.exe`.
+
+There is no installer and nothing to install: .NET is in the zip (it is about 55 MB), and no administrator rights are needed. To remove it, delete the folder.
+The build is not signed, so Windows SmartScreen may warn ("More info", "Run anyway"; or unblock the zip in its Properties before unzipping). A job on Windows
+starts the build, opens a file written for the purpose, checks that its window shows the file and answers, and keeps a picture of the screen (`viewer-on-windows.png`)
+in the same run.
+
 To make a program to hand to someone, publish it for a platform (a portable publish carries the native libraries of every platform, and is large):
 
 ```bash

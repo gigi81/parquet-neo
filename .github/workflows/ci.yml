@@ -92,3 +92,106 @@ jobs:
           name: packages
           path: packages/*
           if-no-files-found: error
+
+  gui-windows:
+    # The desktop viewer for Windows, ready to download and try: a zip of a self-contained build, so that there is no installer, no .NET to
+    # install and no administrator rights to ask for (unzip, run ParquetNeo.Gui.exe). It is built here, on Linux, for each processor.
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        rid: [win-x64, win-arm64]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the name of the build has the version, from the tags
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json # the SDK to build with: 11
+          dotnet-version: 10.0.x
+
+      - name: Publish and zip
+        shell: bash
+        run: |
+          version=$(git describe --tags --always)
+          name="ParquetNeo.Gui-${version}-${{ matrix.rid }}"
+          dotnet publish src/ParquetNeo.Gui -c Release -f net10.0 -r "${{ matrix.rid }}" --self-contained true -p:PublishReadyToRun=true -o "dist/$name"
+          # Debug symbols (the native ones of Skia are over 100 MB), the XML documentation of the libraries and the tool that makes dumps are not for someone who tries it.
+          rm -f "dist/$name"/*.pdb "dist/$name"/*.xml "dist/$name/createdump.exe"
+          cp build/gui-windows-readme.txt "dist/$name/README.txt"
+          (cd dist && zip -qr -9 "../$name.zip" "$name")
+          echo "ZIP=$name.zip" >> "$GITHUB_ENV"
+          ls -la "$name.zip"
+          echo "### ${{ matrix.rid }}: \`$name.zip\` ($(du -h "$name.zip" | cut -f1))" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the build
+        # The zip itself, not a zip of it: what is downloaded is the file to unzip and run.
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ env.ZIP }}
+          archive: false
+          if-no-files-found: error
+
+  gui-windows-smoke:
+    # The build on Windows itself: it starts, opens a file, and its window is there and answers.
+    needs: gui-windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: ParquetNeo.Gui-*-win-x64.zip
+          path: download
+          skip-decompress: true # it is the zip to unzip
+
+      - name: Unzip
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem download -Recurse -Filter *.zip | Select-Object -First 1
+          Expand-Archive -Path $zip.FullName -DestinationPath app
+          $exe = Get-ChildItem app -Recurse -Filter ParquetNeo.Gui.exe | Select-Object -First 1
+          "EXE=$($exe.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Write a file to open
+        shell: pwsh
+        run: |
+          python -m pip install --quiet pyarrow
+          python build/gui-sample.py "$env:RUNNER_TEMP\sample.parquet" 20000
+
+      - name: Start it with the file, and look at it
+        shell: pwsh
+        run: |
+          $process = Start-Process -FilePath $env:EXE -ArgumentList "`"$env:RUNNER_TEMP\sample.parquet`"" -PassThru
+          $title = ""
+          for ($i = 0; $i -lt 30; $i++) {
+            Start-Sleep -Seconds 1
+            $process.Refresh()
+            if ($process.HasExited) { throw "The viewer exited with code $($process.ExitCode)." }
+            $title = $process.MainWindowTitle
+            if ($title -like "*sample.parquet*") { break }
+          }
+          Start-Sleep -Seconds 2
+          $process.Refresh()
+          Write-Host "Window title: $title"
+          if ($title -notlike "*sample.parquet*") { throw "The window did not show the file (its title is '$title')." }
+          if (-not $process.Responding) { throw "The window does not answer." }
+
+          # A picture of the screen, to look at.
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $screen = [System.Windows.Forms.SystemInformation]::VirtualScreen
+          $bitmap = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
+          $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+          $graphics.CopyFromScreen($screen.Left, $screen.Top, 0, 0, $bitmap.Size)
+          $bitmap.Save("$env:RUNNER_TEMP\viewer-on-windows.png", [System.Drawing.Imaging.ImageFormat]::Png)
+          Stop-Process -Id $process.Id -Force
+
+      - name: Upload the picture
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ runner.temp }}\viewer-on-windows.png
+          archive: false
+          if-no-files-found: warn
+
