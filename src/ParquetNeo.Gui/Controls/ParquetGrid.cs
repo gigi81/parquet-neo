@@ -39,6 +39,7 @@ internal sealed class ParquetGrid : Control
     private double _resizeFrom;
     private double _resizeWidth;
     private bool _redrawPending;
+    private IReadOnlySet<int> _filteredColumns = new HashSet<int>();
 
     public ParquetGrid()
     {
@@ -57,6 +58,20 @@ internal sealed class ParquetGrid : Control
     /// <summary>Raised when another cell is selected.</summary>
     public event Action? SelectionChanged;
 
+    /// <summary>Raised when a person asks, from the menu of a header or of a cell, for the rows to be filtered by a column.</summary>
+    public event Action<FilterCondition>? FilterRequested;
+
+    /// <summary>The columns that the rows are filtered by: their header is marked.</summary>
+    public IReadOnlySet<int> FilteredColumns
+    {
+        get => _filteredColumns;
+        set
+        {
+            _filteredColumns = value;
+            InvalidateVisual();
+        }
+    }
+
     public long SelectedRow { get; private set; } = -1;
 
     public int SelectedColumn { get; private set; } = -1;
@@ -69,6 +84,7 @@ internal sealed class ParquetGrid : Control
             if (_document is not null)
             {
                 _document.Changed -= OnDocumentChanged;
+                _document.RowsChanged -= OnRowsChanged;
             }
 
             _document = value;
@@ -79,9 +95,11 @@ internal sealed class ParquetGrid : Control
             SelectedColumn = -1;
             _widths = value is null ? [] : value.Columns.Select(c => c.DefaultWidth).ToArray();
             RebuildStarts();
+            _filteredColumns = new HashSet<int>();
             if (value is not null)
             {
                 value.Changed += OnDocumentChanged;
+                value.RowsChanged += OnRowsChanged;
             }
 
             ViewChanged?.Invoke();
@@ -91,7 +109,7 @@ internal sealed class ParquetGrid : Control
     }
 
     /// <summary>The width of the numbers of the rows, at the left, which do not scroll sideways.</summary>
-    public double GutterWidth => _document is null ? 0 : Math.Max(64, (_document.RowCount.ToString(Culture).Length * 8) + 24);
+    public double GutterWidth => _document is null ? 0 : Math.Max(64, (_document.TotalRows.ToString(Culture).Length * 8) + 24);
 
     public double ExtentWidth => _starts[^1];
 
@@ -178,6 +196,19 @@ internal sealed class ParquetGrid : Control
 
         DrawBody(context, palette, document, gutter, bodyHeight, firstRow, lastRow, firstColumn, lastColumn);
         DrawHeader(context, palette, document, gutter, size.Width, firstColumn, lastColumn);
+        if (document.IsFiltered && document.RowCount == 0)
+        {
+            var progress = document.Progress;
+            string message = progress.Active ? "Looking for rows…" : "No row holds the filters.";
+            if (progress.Error is not null)
+            {
+                message = "The filter could not be applied: " + progress.Error;
+            }
+
+            var notice = Text(message, 1, (int)Math.Max(1, size.Width - gutter - 40));
+            notice.SetForegroundBrush(palette.Muted);
+            context.DrawText(notice, new Point(gutter + 20, HeaderHeight + 20));
+        }
     }
 
     private void DrawBody(DrawingContext context, GridPalette palette, ParquetDocument document, double gutter, double bodyHeight, long firstRow, long lastRow, int firstColumn, int lastColumn)
@@ -211,7 +242,8 @@ internal sealed class ParquetGrid : Control
             rowTop = HeaderHeight - (_verticalOffset - (firstRow * RowHeight));
             for (long row = firstRow; row <= lastRow; row++, rowTop += RowHeight)
             {
-                var number = Text((row + 1).ToString("N0", Culture), 0, (int)(gutter - 12));
+                // The number of a row is its place in the file, whatever the filter shows.
+                var number = Text((document.FileRow(row) + 1).ToString("N0", Culture), 0, (int)(gutter - 12));
                 number.TextAlignment = TextAlignment.Right;
                 number.SetForegroundBrush(palette.Muted);
                 context.DrawText(number, new Point(6, rowTop + ((RowHeight - number.Height) / 2)));
@@ -327,6 +359,11 @@ internal sealed class ParquetGrid : Control
             y += 18;
         }
 
+        if (_filteredColumns.Contains(column.Index))
+        {
+            context.DrawRectangle(palette.Accent, null, new Rect(left, 0, width, 3));
+        }
+
         context.DrawLine(palette.Line, new Point(left + width, 0), new Point(left + width, HeaderHeight));
     }
 
@@ -398,6 +435,40 @@ internal sealed class ParquetGrid : Control
         int index = Array.BinarySearch(_starts, offset);
         int column = index >= 0 ? index : ~index - 1;
         return Math.Clamp(column, 0, _widths.Length - 1);
+    }
+
+    /// <summary>The rows shown are other ones: the grid follows, and a selection that is no longer there goes.</summary>
+    private void OnRowsChanged() =>
+        Dispatcher.UIThread.Post(
+            () =>
+            {
+                if (_document is null)
+                {
+                    return;
+                }
+
+                if (SelectedRow >= _document.RowCount)
+                {
+                    SelectedRow = -1;
+                    SelectedColumn = -1;
+                    SelectionChanged?.Invoke();
+                }
+
+                ScrollTo(_horizontalOffset, _verticalOffset);
+                ViewChanged?.Invoke();
+                InvalidateVisual();
+            },
+            DispatcherPriority.Background);
+
+    /// <summary>Goes back to the first row, with nothing selected: for when what the grid shows is not the rows it showed.</summary>
+    public void ResetRows()
+    {
+        _verticalOffset = 0;
+        SelectedRow = -1;
+        SelectedColumn = -1;
+        ViewChanged?.Invoke();
+        SelectionChanged?.Invoke();
+        InvalidateVisual();
     }
 
     private void OnDocumentChanged()
@@ -486,6 +557,13 @@ internal sealed class ParquetGrid : Control
         base.OnPointerPressed(e);
         Focus();
         var point = e.GetCurrentPoint(this);
+        if (_document is not null && point.Properties.IsRightButtonPressed)
+        {
+            ShowMenu(point.Position);
+            e.Handled = true;
+            return;
+        }
+
         if (_document is null || !point.Properties.IsLeftButtonPressed)
         {
             return;
@@ -505,6 +583,83 @@ internal sealed class ParquetGrid : Control
         if (position.Y >= HeaderHeight && position.X >= GutterWidth)
         {
             Select((long)Math.Floor((position.Y - HeaderHeight + _verticalOffset) / RowHeight), ColumnAt(position.X - GutterWidth + _horizontalOffset));
+        }
+    }
+
+    /// <summary>The menu of a header or of a cell: to show only the rows that have the same value, or have another one, or have any.</summary>
+    private void ShowMenu(Point position)
+    {
+        var items = new List<Control>();
+        foreach (var (header, condition) in MenuConditions(position))
+        {
+            var item = new MenuItem { Header = header };
+            item.Click += (_, _) => FilterRequested?.Invoke(condition);
+            items.Add(item);
+        }
+
+        if (items.Count > 0)
+        {
+            new ContextMenu { ItemsSource = items }.Open(this);
+        }
+    }
+
+    /// <summary>What the menu at a position offers; a cell under it is selected.</summary>
+    internal IReadOnlyList<(string Header, FilterCondition Condition)> MenuConditions(Point position)
+    {
+        if (_document is not { } document || position.X < GutterWidth)
+        {
+            return [];
+        }
+
+        int index = ColumnAt(position.X - GutterWidth + _horizontalOffset);
+        var column = document.Columns[index];
+        var conditions = new List<(string Header, FilterCondition Condition)>();
+        if (position.Y >= HeaderHeight)
+        {
+            long row = (long)Math.Floor((position.Y - HeaderHeight + _verticalOffset) / RowHeight);
+            if (row < 0 || row >= document.RowCount)
+            {
+                return [];
+            }
+
+            Select(row, index);
+            conditions.AddRange(CellConditions(document, column, row));
+        }
+
+        var applicable = FilterOperators.For(column);
+        var first = applicable.Contains(FilterOperator.Contains) ? FilterOperator.Contains : applicable[0];
+        conditions.Add(($"Filter by {column.Name}…", new FilterCondition(column, first, string.Empty)));
+        return conditions;
+    }
+
+    /// <summary>What a cell lets a person filter by: its value (or its being null), as it is, other than it, or above or below it.</summary>
+    private static IEnumerable<(string Header, FilterCondition Condition)> CellConditions(ParquetDocument document, ColumnDescription column, long row)
+    {
+        if (column.IsRepeated)
+        {
+            yield break;
+        }
+
+        var cell = document.Cell(row, column.Index);
+        var applicable = FilterOperators.For(column);
+        if (cell.State == CellState.Null)
+        {
+            yield return ($"{column.Name} is null", new FilterCondition(column, FilterOperator.IsNull, string.Empty));
+            yield return ($"{column.Name} is not null", new FilterCondition(column, FilterOperator.IsNotNull, string.Empty));
+            yield break;
+        }
+
+        if (cell.State != CellState.Value)
+        {
+            yield break;
+        }
+
+        string value = document.FullText(row, column.Index) ?? cell.Text!;
+        string shown = value.Length > 40 ? value[..40] + "…" : value;
+        FilterOperator[] offered = [FilterOperator.EqualTo, FilterOperator.NotEqualTo, FilterOperator.GreaterThanOrEqual, FilterOperator.LessThanOrEqual];
+        foreach (var filterOperator in offered.Where(applicable.Contains))
+        {
+            yield return ($"{column.Name} {FilterOperators.Label(filterOperator)} {shown}", new FilterCondition(column, filterOperator, value));
         }
     }
 

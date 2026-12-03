@@ -45,11 +45,44 @@ dotnet publish src/ParquetNeo.Gui -c Release -r linux-x64 --self-contained false
 - **Nested data.** Every leaf column of the schema is a column: the fields of a struct are `address.city`, the elements of a list are
   `tags[]` with the values of a row between brackets, and the keys and values of a map are `prices{}.key` and `prices{}.value`.
 
+## Filtering the rows
+
+![The window with three filters: two of them applied, one with a value that is not a number](gui-filters.png)
+
+**Filters** (toolbar, or Ctrl+F) opens a panel at the side of the grid. A condition is a column, what is asked of it, and a value; the panel
+has as many as you like, and a row has to hold **all** of them or **any** one (the choice is at the top). The value is read as the column
+stores values: `2024-01-31` or `2024-01-31 13:45:00` for dates and timestamps, `13:45:00` for times, `206.25` for exact decimals (compared
+exactly, not as floating point numbers), a UUID for UUIDs, `0xDEADBEEF` for bytes. A value that is not valid says so under the condition, and
+that condition is left out until it is.
+
+| Column | What can be asked |
+|---|---|
+| numbers, dates, times, timestamps, decimals | `=` `≠` `<` `≤` `>` `≥` |
+| text | the same, and *contains*, *does not contain*, *starts with*, *ends with* (the case of letters does not count unless *Match case* is checked) |
+| bytes | `=` `≠` and the ones of text, on the bytes |
+| UUID, boolean | `=` `≠` |
+| any | *is null*, *is not null* |
+
+- A right click on a header offers to filter by its column; on a cell, to show the rows that have the same value as it, or another one, or one
+  at least as large or at most as large as it (or, on a null, the rows that are null or are not).
+- *≠* and *does not contain* are the opposite of *=* and *contains*, so a null holds them. For a column that is a list (`tags[]`), a row holds a
+  condition when any value of its list does, and *is null* is about the list.
+- The rows are shown as the scan finds them, so the first ones are there at once. The numbers at the left of the rows stay the numbers of the
+  rows **in the file**, and *Go to row* takes such a number (the next row that is shown, if that one is not). The status bar says
+  *857 of 5,000 rows*, and the panel how far the scan is.
+- **Row groups are skipped by their statistics.** A row group whose minimum and maximum for the column say that no row of it can hold the
+  condition is not read at all (the panel counts them): a filter on the last rows of a file of 2 million rows takes about 20 ms. The others
+  are read a column chunk at a time, up to four at once, and thrown away as soon as they are scanned (the cache is not filled with them);
+  what is kept is the position of each row that holds the filter, nothing for a row group of which every row does. A text filter on every
+  row of that file takes about 250 ms.
+
 | Keys and mouse | |
 |---|---|
 | Arrow keys, Page Up/Down, Home/End, Ctrl+Home/End | move the selected cell |
 | Ctrl+C | copy the whole text of the selected cell |
 | Ctrl+O | open a file |
+| Ctrl+F | open or close the filters |
+| Right click | filter by the column, or by the value of the cell |
 | Mouse wheel, Shift + wheel | scroll the rows, the columns |
 | Drag the border of a header | resize a column |
 | Go to row… (toolbar) | scroll to a row |
@@ -72,7 +105,9 @@ text about 60 ms, and what is kept in memory is a few megabytes. (`LargeFileTest
 ## Limits
 
 - It reads files from the disk; there is no reading from S3 or Azure yet, although the libraries it is built on have it.
-- It does not sort, filter or edit: the rows are shown in the order of the file. To find a row, go to it by number.
+- It does not sort or edit: the rows are shown in the order of the file (filtered, if you ask).
+- A filter keeps the position of each row that holds it, 4 bytes each: a filter that lets through most of a file of a billion rows takes gigabytes.
+- Filters are about one column at a time: there is no *between* (use two conditions), no list of values, and no condition that compares two columns.
 - A list that is inside another list is shown flattened, as one list of all its values.
 - A row group that has more than about a billion values in one column is not shown (the cell says why).
 - The Native AOT and trimmed publish of the application have not been tried.

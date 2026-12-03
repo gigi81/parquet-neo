@@ -14,6 +14,8 @@ internal interface IValueStore
 
 internal sealed class Int32Values(int[] values, ValueFormat format) : IValueStore
 {
+    public int[] Values => values;
+
     public long SizeBytes => values.Length * (long)sizeof(int);
 
     public string Format(int entry, int maxChars) => format.Format(values[entry]);
@@ -21,6 +23,8 @@ internal sealed class Int32Values(int[] values, ValueFormat format) : IValueStor
 
 internal sealed class Int64Values(long[] values, ValueFormat format) : IValueStore
 {
+    public long[] Values => values;
+
     public long SizeBytes => values.Length * (long)sizeof(long);
 
     public string Format(int entry, int maxChars) => format.Format(values[entry]);
@@ -28,6 +32,8 @@ internal sealed class Int64Values(long[] values, ValueFormat format) : IValueSto
 
 internal sealed class SingleValues(float[] values) : IValueStore
 {
+    public float[] Values => values;
+
     public long SizeBytes => values.Length * (long)sizeof(float);
 
     public string Format(int entry, int maxChars) => ValueFormat.Format(values[entry]);
@@ -35,6 +41,8 @@ internal sealed class SingleValues(float[] values) : IValueStore
 
 internal sealed class DoubleValues(double[] values) : IValueStore
 {
+    public double[] Values => values;
+
     public long SizeBytes => values.Length * (long)sizeof(double);
 
     public string Format(int entry, int maxChars) => ValueFormat.Format(values[entry]);
@@ -42,14 +50,25 @@ internal sealed class DoubleValues(double[] values) : IValueStore
 
 internal sealed class BooleanValues(bool[] values) : IValueStore
 {
+    public bool[] Values => values;
+
     public long SizeBytes => values.Length;
 
     public string Format(int entry, int maxChars) => ValueFormat.Format(values[entry]);
 }
 
-/// <summary>Values of any length, one after the other in one array, with where each starts: a million strings are two arrays, not a million objects.</summary>
-internal sealed class ByteArrayValues(byte[] data, int[] offsets, ValueFormat format) : IValueStore
+/// <summary>Values that are sequences of bytes.</summary>
+internal interface IByteValues : IValueStore
 {
+    /// <summary>The bytes of an entry.</summary>
+    ReadOnlySpan<byte> At(int entry);
+}
+
+/// <summary>Values of any length, one after the other in one array, with where each starts: a million strings are two arrays, not a million objects.</summary>
+internal sealed class ByteArrayValues(byte[] data, int[] offsets, ValueFormat format) : IByteValues
+{
+    public ReadOnlySpan<byte> At(int entry) => data.AsSpan(offsets[entry], offsets[entry + 1] - offsets[entry]);
+
     public long SizeBytes => data.Length + (offsets.Length * (long)sizeof(int));
 
     /// <summary>The offsets have one more entry than there are values: where the one after the last would start.</summary>
@@ -57,8 +76,10 @@ internal sealed class ByteArrayValues(byte[] data, int[] offsets, ValueFormat fo
 }
 
 /// <summary>Values that are all the same number of bytes (a UUID, a decimal, a half precision number).</summary>
-internal sealed class FixedBytesValues(byte[] data, int width, ValueFormat format) : IValueStore
+internal sealed class FixedBytesValues(byte[] data, int width, ValueFormat format) : IByteValues
 {
+    public ReadOnlySpan<byte> At(int entry) => data.AsSpan(entry * width, width);
+
     public long SizeBytes => data.Length;
 
     public string Format(int entry, int maxChars) => format.Format(data.AsSpan(entry * width, width), maxChars);
@@ -133,6 +154,65 @@ internal sealed class ColumnChunk
         }
 
         return List(row, maxChars);
+    }
+
+    /// <summary>Whether the cell of a row is null (a list that is null, not one that is empty).</summary>
+    public bool IsNullRow(int row)
+    {
+        if (_rowStarts is null)
+        {
+            return _definition is not null && _definition[row] < _maxDefinition;
+        }
+
+        int start = _rowStarts[row];
+        return _rowStarts[row + 1] - start == 1 && _definition![start] < _definitionBeforeRepeated;
+    }
+
+    /// <summary>
+    /// Which rows a condition holds for. A row of a list holds it when any of its values does. A value that is null holds no condition; the
+    /// conditions that say <i>not</i> (not equal, does not contain) are the opposite of the ones that do, so they hold for it.
+    /// </summary>
+    /// <exception cref="InvalidDataException">The chunk could not be read.</exception>
+    public bool[] Match(CompiledCondition condition)
+    {
+        if (_store is null)
+        {
+            throw new InvalidDataException(_error);
+        }
+
+        var result = new bool[Rows];
+        if (condition.Operator is FilterOperator.IsNull or FilterOperator.IsNotNull)
+        {
+            bool wantNull = condition.Operator == FilterOperator.IsNull;
+            for (int row = 0; row < result.Length; row++)
+            {
+                result[row] = IsNullRow(row) == wantNull;
+            }
+
+            return result;
+        }
+
+        var test = condition.Bind(_store);
+        bool negated = condition.Negated;
+        for (int row = 0; row < result.Length; row++)
+        {
+            bool any = false;
+            if (_rowStarts is null)
+            {
+                any = (_definition is null || _definition[row] >= _maxDefinition) && test(row);
+            }
+            else
+            {
+                for (int entry = _rowStarts[row]; entry < _rowStarts[row + 1] && !any; entry++)
+                {
+                    any = _definition![entry] >= _maxDefinition && test(entry);
+                }
+            }
+
+            result[row] = any != negated;
+        }
+
+        return result;
     }
 
     private string? List(int row, int maxChars)

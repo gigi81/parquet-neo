@@ -34,7 +34,7 @@ installs everything. To take less, install the packages you need (each brings th
 | `ParquetNeo.OpenTelemetry` | `AddParquetNeoInstrumentation()`: subscribes an OpenTelemetry tracer provider and meter provider to ParquetNeo |
 | `ParquetNeo.All` | all of the above, in one package |
 
-And, not as a package, `src/ParquetNeo.Gui`: a [desktop viewer](docs/articles/gui.md) for Windows, macOS and Linux, which opens a file at once, shows the statistics of its columns at the top, and reads rows as you scroll to them. CI builds it for Windows (a zip to unzip and run, with nothing to install and no administrator rights) and keeps it as a download of each run.
+And, not as a package, `src/ParquetNeo.Gui`: a [desktop viewer](docs/articles/gui.md) for Windows, macOS and Linux, which opens a file at once, shows the statistics of its columns at the top, reads rows as you scroll to them, and filters them by conditions on any column (skipping the row groups whose statistics rule them out). CI builds it for Windows (a zip to unzip and run, with nothing to install and no administrator rights) and keeps it as a download of each run.
 
 ## Goals
 
@@ -233,7 +233,7 @@ while (reader.Read())
 | `src/ParquetNeo.Storage.S3`, `src/ParquetNeo.Storage.AzureBlobs` | Reading files from Amazon S3 and Azure Blob Storage (they implement `IParquetStorage` of `ParquetNeo`) |
 | `src/ParquetNeo.Extensions.DependencyInjection` | `AddParquetNeoMetrics()` and `AddParquetNeoTracing()` for dependency injection |
 | `src/ParquetNeo.OpenTelemetry` | `AddParquetNeoInstrumentation()` for OpenTelemetry |
-| `src/ParquetNeo.Gui` | A cross-platform [Avalonia](https://avaloniaui.net/) viewer for Parquet files, on `ParquetNeo` and the codec packages: statistics of the columns from the footer, rows read on demand into a virtual grid (an application, not a package) |
+| `src/ParquetNeo.Gui` | A cross-platform [Avalonia](https://avaloniaui.net/) viewer for Parquet files, on `ParquetNeo` and the codec packages: statistics of the columns from the footer, rows read on demand into a virtual grid, and filters by column conditions (an application, not a package) |
 | `src/ParquetNeo.Enums` | The enumerations (the types of the Parquet format, and the options that name a choice), all in the `ParquetNeo` namespace |
 | `tests/ParquetNeo.Tests` | Unit tests of `ParquetNeo` ([TUnit](https://tunit.dev/)) |
 | `tests/ParquetNeo.Linq.Tests` | Unit tests of `ParquetNeo.Linq`: results against LINQ to objects, random predicates, plans, directories |

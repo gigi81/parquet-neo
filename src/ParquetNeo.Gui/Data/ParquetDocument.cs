@@ -32,7 +32,7 @@ internal readonly record struct Cell(string? Text, CellState State);
 /// are known at once. A cell is read from the file when the grid asks for it (<see cref="Request"/>), by a few threads that each read
 /// whole columns of a row group into compact arrays; those are kept in memory under a budget, and what is on the screen is never let go.
 /// </summary>
-internal sealed class ParquetDocument : IDisposable
+internal sealed partial class ParquetDocument : IDisposable
 {
     /// <summary>The bytes of chunks kept in memory when nothing says otherwise.</summary>
     public const long DefaultCacheBytes = 256L * 1024 * 1024;
@@ -81,7 +81,11 @@ internal sealed class ParquetDocument : IDisposable
     /// <summary>Where each row group starts among the rows of the file, and the number of rows at the end.</summary>
     public long[] GroupStarts { get; }
 
-    public long RowCount => GroupStarts[^1];
+    /// <summary>The rows of the file, whatever a filter lets through.</summary>
+    public long TotalRows => GroupStarts[^1];
+
+    /// <summary>The rows the grid shows: all of the file, or the ones that the filter lets through (so far, while it is scanning).</summary>
+    public long RowCount => _selection?.Count ?? TotalRows;
 
     public int RowGroupCount => _file.RowGroupCount;
 
@@ -131,8 +135,57 @@ internal sealed class ParquetDocument : IDisposable
         }
     }
 
-    /// <summary>The row group a row is in.</summary>
+    /// <summary>The row group a row of the file is in.</summary>
     public int GroupOf(long row) => GroupOf(GroupStarts, row);
+
+    /// <summary>Finds a row of the grid in the file: its row group, and its position in it.</summary>
+    private bool Locate(long row, out int group, out int rowInGroup)
+    {
+        var selection = _selection;
+        group = 0;
+        rowInGroup = 0;
+        if (selection is null)
+        {
+            if (row < 0 || row >= TotalRows)
+            {
+                return false;
+            }
+
+            group = GroupOf(row);
+            rowInGroup = (int)(row - GroupStarts[group]);
+            return true;
+        }
+
+        if (row < 0 || row >= selection.Count)
+        {
+            return false;
+        }
+
+        (group, rowInGroup) = selection.Locate(row);
+        return true;
+    }
+
+    /// <summary>The row of the file (from 0) that is a row of the grid, or -1 when there is none.</summary>
+    public long FileRow(long row) => Locate(row, out int group, out int rowInGroup) ? GroupStarts[group] + rowInGroup : -1;
+
+    /// <summary>The row of the grid that shows a row of the file: the first one at or after it when a filter does not let it through.</summary>
+    public long RowOfFileRow(long fileRow)
+    {
+        if (TotalRows == 0)
+        {
+            return 0;
+        }
+
+        fileRow = Math.Clamp(fileRow, 0, TotalRows - 1);
+        var selection = _selection;
+        if (selection is null)
+        {
+            return fileRow;
+        }
+
+        int group = GroupOf(fileRow);
+        return Math.Min(selection.FirstRowAtOrAfter(group, (int)(fileRow - GroupStarts[group])), Math.Max(0, selection.Count - 1));
+    }
 
     /// <summary>The row group a row is in, from where each starts (and the number of rows at the end).</summary>
     internal static int GroupOf(long[] groupStarts, long row)
@@ -155,18 +208,17 @@ internal sealed class ParquetDocument : IDisposable
     /// <summary>The cell of a row and a column, as it is now: <see cref="CellState.Loading"/> when its values have still to be read.</summary>
     public Cell Cell(long row, int column)
     {
-        if (row < 0 || row >= RowCount || column < 0 || column >= Columns.Count)
+        if (column < 0 || column >= Columns.Count || !Locate(row, out int group, out int rowInGroup))
         {
             return new Cell(null, CellState.None);
         }
 
-        int group = GroupOf(row);
         if (!_cache.TryGet(new ChunkKey(group, column), out var chunk))
         {
             return new Cell(null, CellState.Loading);
         }
 
-        string? text = chunk.Cell((int)(row - GroupStarts[group]));
+        string? text = chunk.Cell(rowInGroup);
         if (chunk.IsError)
         {
             return new Cell(text, CellState.Error);
@@ -178,9 +230,8 @@ internal sealed class ParquetDocument : IDisposable
     /// <summary>The whole text of a cell (the cell is cut at some characters), or <c>null</c> when it is null or not read.</summary>
     public string? FullText(long row, int column)
     {
-        int group = GroupOf(row);
-        return row >= 0 && row < RowCount && _cache.TryGet(new ChunkKey(group, column), out var chunk)
-            ? chunk.Cell((int)(row - GroupStarts[group]), maxChars: 64 * 1024)
+        return Locate(row, out int group, out int rowInGroup) && _cache.TryGet(new ChunkKey(group, column), out var chunk)
+            ? chunk.Cell(rowInGroup, maxChars: 64 * 1024)
             : null;
     }
 
@@ -195,13 +246,18 @@ internal sealed class ParquetDocument : IDisposable
     /// <param name="direction">Which way the grid scrolled last: forward (positive) or back.</param>
     public void Request(long firstRow, long lastRow, int firstColumn, int lastColumn, int direction = 1)
     {
-        if (RowCount == 0 || Columns.Count == 0 || _disposed)
+        long count = RowCount;
+        if (count == 0 || Columns.Count == 0 || _disposed)
         {
             return;
         }
 
-        int firstGroup = GroupOf(Math.Clamp(firstRow, 0, RowCount - 1));
-        int lastGroup = GroupOf(Math.Clamp(lastRow, 0, RowCount - 1));
+        var selection = _selection;
+        if (!Locate(Math.Clamp(firstRow, 0, count - 1), out int firstGroup, out _) || !Locate(Math.Clamp(lastRow, 0, count - 1), out int lastGroup, out _))
+        {
+            return;
+        }
+
         firstColumn = Math.Clamp(firstColumn, 0, Columns.Count - 1);
         lastColumn = Math.Clamp(lastColumn, firstColumn, Columns.Count - 1);
 
@@ -218,6 +274,11 @@ internal sealed class ParquetDocument : IDisposable
         var wanted = new HashSet<ChunkKey>();
         for (int group = firstGroup; group <= lastGroup; group++)
         {
+            if (selection is not null && selection.HitsIn(group) == 0)
+            {
+                continue;
+            }
+
             for (int column = firstColumn; column <= lastColumn; column++)
             {
                 var key = new ChunkKey(group, column);
@@ -227,7 +288,9 @@ internal sealed class ParquetDocument : IDisposable
             }
         }
 
-        int ahead = direction >= 0 ? lastGroup + 1 : firstGroup - 1;
+        int step = direction >= 0 ? 1 : -1;
+        int edge = direction >= 0 ? lastGroup : firstGroup;
+        int ahead = selection is null ? edge + step : selection.NextGroupWithRows(edge, step);
         if (ahead >= 0 && ahead < RowGroupCount && _cache.Bytes < _cache.Budget / 2)
         {
             for (int column = firstColumn; column <= lastColumn; column++)
@@ -308,6 +371,7 @@ internal sealed class ParquetDocument : IDisposable
             _order = [];
         }
 
+        CancelScan();
         _stop.Cancel();
         lock (_file)
         {

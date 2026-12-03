@@ -5,13 +5,14 @@
         DragDrop.AllowDrop="True">
   <DockPanel>
     <Border DockPanel.Dock="Top" Padding="8,6" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}">
-      <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto" ColumnSpacing="8">
+      <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="8">
         <Button x:Name="OpenButton" Grid.Column="0" Content="Open…" ToolTip.Tip="Open a Parquet file (Ctrl+O)" />
         <TextBlock x:Name="PathText" Grid.Column="1" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Opacity="0.75" Text="No file open" />
         <TextBox x:Name="GoToBox" Grid.Column="2" Width="150" PlaceholderText="Go to row…" ToolTip.Tip="Type a row number and press Enter" />
-        <ComboBox x:Name="CacheBox" Grid.Column="3" Width="150" ToolTip.Tip="How much of the file is kept in memory" />
-        <Button x:Name="InfoButton" Grid.Column="4" Content="Info" ToolTip.Tip="The metadata of the file" IsEnabled="False" />
-        <Button x:Name="ThemeButton" Grid.Column="5" Content="Theme" ToolTip.Tip="Switch between the system, light and dark themes" />
+        <ToggleButton x:Name="FilterButton" Grid.Column="3" Content="Filters" ToolTip.Tip="Show only the rows that hold some conditions (Ctrl+F)" IsEnabled="False" />
+        <ComboBox x:Name="CacheBox" Grid.Column="4" Width="150" ToolTip.Tip="How much of the file is kept in memory" />
+        <Button x:Name="InfoButton" Grid.Column="5" Content="Info" ToolTip.Tip="The metadata of the file" IsEnabled="False" />
+        <Button x:Name="ThemeButton" Grid.Column="6" Content="Theme" ToolTip.Tip="Switch between the system, light and dark themes" />
       </Grid>
     </Border>
     <Border DockPanel.Dock="Bottom" Padding="10,4" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}">
@@ -21,6 +22,7 @@
         <TextBlock x:Name="SelectionText" Grid.Column="2" TextTrimming="CharacterEllipsis" HorizontalAlignment="Right" />
       </Grid>
     </Border>
+    <ContentControl x:Name="FilterHost" DockPanel.Dock="Right" IsVisible="False" />
     <Grid>
       <ContentControl x:Name="GridHost" />
       <StackPanel x:Name="EmptyState" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8">
