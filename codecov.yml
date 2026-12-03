@@ -5,6 +5,11 @@
 # Only the library, in src, is measured: the tests, the benchmarks and the build scripts are not part of the product, so their
 # lines (a test helper with a branch no test takes) say nothing about it, and are left out of the report and of both checks.
 ignore:
+  # The windows of the desktop viewer: what is drawn is looked at in the tests of the viewer, not measured. Its data layer is measured.
+  - "src/ParquetNeo.Gui/Controls/**/*"
+  - "src/ParquetNeo.Gui/MainWindow.axaml.cs"
+  - "src/ParquetNeo.Gui/App.axaml.cs"
+  - "src/ParquetNeo.Gui/Program.cs"
   - "tests/**/*"
   - "benchmarks/**/*"
   - "build/**/*"

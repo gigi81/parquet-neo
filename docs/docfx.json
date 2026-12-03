@@ -46,6 +46,13 @@
         ]
       }
     ],
+    "resource": [
+      {
+        "files": [
+          "articles/**/*.png"
+        ]
+      }
+    ],
     "output": "_site",
     "globalMetadata": {
       "_appName": "ParquetNeo",

@@ -1,0 +1,637 @@
+using System.Globalization;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Input.Platform;
+using Avalonia.Media;
+using Avalonia.Threading;
+using ParquetNeo.Gui.Data;
+
+namespace ParquetNeo.Gui.Controls;
+
+/// <summary>
+/// A grid that draws only the rows and the columns that are on the screen, from the compact values of <see cref="ParquetDocument"/>: no
+/// object is made for a cell that is not drawn, so a file of any number of rows takes the memory of a screen. The top of it is a header
+/// for each column with its name, its type and what the footer of the file says about it, which stays in place while the rows scroll.
+/// </summary>
+internal sealed class ParquetGrid : Control
+{
+    public const double RowHeight = 24;
+    public const double HeaderHeight = 124;
+    private const double MinColumnWidth = 48;
+    private const double CellPadding = 8;
+    private const double ResizeHandle = 4;
+    private const int TextCacheLimit = 6000;
+
+    private static readonly CultureInfo Culture = CultureInfo.InvariantCulture;
+    private static readonly Typeface Regular = new(FontFamily.Default);
+    private static readonly Typeface Bold = new(FontFamily.Default, FontStyle.Normal, FontWeight.SemiBold);
+    private static readonly Typeface Italic = new(FontFamily.Default, FontStyle.Italic);
+
+    private readonly Dictionary<(string Text, int Style, int Width), FormattedText> _texts = [];
+    private ParquetDocument? _document;
+    private double[] _widths = [];
+    private double[] _starts = [0];
+    private double _horizontalOffset;
+    private double _verticalOffset;
+    private int _scrollDirection = 1;
+    private int _resizing = -1;
+    private double _resizeFrom;
+    private double _resizeWidth;
+    private bool _redrawPending;
+
+    public ParquetGrid()
+    {
+        Focusable = true;
+        ClipToBounds = true;
+        ActualThemeVariantChanged += (_, _) =>
+        {
+            _texts.Clear();
+            InvalidateVisual();
+        };
+    }
+
+    /// <summary>Raised when what is shown moved or changed size, so that the scroll bars can follow.</summary>
+    public event Action? ViewChanged;
+
+    /// <summary>Raised when another cell is selected.</summary>
+    public event Action? SelectionChanged;
+
+    public long SelectedRow { get; private set; } = -1;
+
+    public int SelectedColumn { get; private set; } = -1;
+
+    public ParquetDocument? Document
+    {
+        get => _document;
+        set
+        {
+            if (_document is not null)
+            {
+                _document.Changed -= OnDocumentChanged;
+            }
+
+            _document = value;
+            _texts.Clear();
+            _horizontalOffset = 0;
+            _verticalOffset = 0;
+            SelectedRow = -1;
+            SelectedColumn = -1;
+            _widths = value is null ? [] : value.Columns.Select(c => c.DefaultWidth).ToArray();
+            RebuildStarts();
+            if (value is not null)
+            {
+                value.Changed += OnDocumentChanged;
+            }
+
+            ViewChanged?.Invoke();
+            SelectionChanged?.Invoke();
+            InvalidateVisual();
+        }
+    }
+
+    /// <summary>The width of the numbers of the rows, at the left, which do not scroll sideways.</summary>
+    public double GutterWidth => _document is null ? 0 : Math.Max(64, (_document.RowCount.ToString(Culture).Length * 8) + 24);
+
+    public double ExtentWidth => _starts[^1];
+
+    public double ExtentHeight => (_document?.RowCount ?? 0) * RowHeight;
+
+    public double ViewportWidth => Math.Max(0, Bounds.Width - GutterWidth);
+
+    public double ViewportHeight => Math.Max(0, Bounds.Height - HeaderHeight);
+
+    public double HorizontalOffset => _horizontalOffset;
+
+    public double VerticalOffset => _verticalOffset;
+
+    /// <summary>Scrolls to an offset, in pixels from the start of the columns and of the rows.</summary>
+    public void ScrollTo(double horizontal, double vertical)
+    {
+        double h = Math.Clamp(horizontal, 0, Math.Max(0, ExtentWidth - ViewportWidth));
+        double v = Math.Clamp(vertical, 0, Math.Max(0, ExtentHeight - ViewportHeight));
+        bool sameHorizontal = Math.Abs(h - _horizontalOffset) < 0.01;
+        bool sameVertical = Math.Abs(v - _verticalOffset) < 0.01;
+        if (sameHorizontal && sameVertical)
+        {
+            return;
+        }
+
+        if (!sameVertical)
+        {
+            _scrollDirection = v > _verticalOffset ? 1 : -1;
+        }
+
+        _horizontalOffset = h;
+        _verticalOffset = v;
+        ViewChanged?.Invoke();
+        InvalidateVisual();
+    }
+
+    /// <summary>Scrolls so that a row is the first one shown, and selects it.</summary>
+    public void GoToRow(long row)
+    {
+        if (_document is null || _document.RowCount == 0)
+        {
+            return;
+        }
+
+        row = Math.Clamp(row, 0, _document.RowCount - 1);
+        Select(row, Math.Max(SelectedColumn, 0));
+        ScrollTo(_horizontalOffset, row * RowHeight);
+    }
+
+    protected override Size MeasureOverride(Size availableSize) => new(
+        double.IsInfinity(availableSize.Width) ? 400 : availableSize.Width,
+        double.IsInfinity(availableSize.Height) ? 300 : availableSize.Height);
+
+    protected override void OnSizeChanged(SizeChangedEventArgs e)
+    {
+        base.OnSizeChanged(e);
+        ScrollTo(_horizontalOffset, _verticalOffset);
+        ViewChanged?.Invoke();
+    }
+
+    public override void Render(DrawingContext context)
+    {
+        var palette = GridPalette.For(ActualThemeVariant);
+        var size = Bounds.Size;
+        context.DrawRectangle(palette.Background, null, new Rect(size));
+        var document = _document;
+        if (document is null)
+        {
+            return;
+        }
+
+        double gutter = GutterWidth;
+        double bodyHeight = Math.Max(0, size.Height - HeaderHeight);
+        long firstRow = (long)Math.Floor(_verticalOffset / RowHeight);
+        long lastRow = Math.Min(document.RowCount - 1, (long)Math.Floor((_verticalOffset + bodyHeight) / RowHeight));
+        int firstColumn = ColumnAt(_horizontalOffset);
+        int lastColumn = ColumnAt(_horizontalOffset + Math.Max(0, size.Width - gutter));
+        document.Request(firstRow, lastRow, firstColumn, lastColumn, _scrollDirection);
+
+        if (_texts.Count > TextCacheLimit)
+        {
+            _texts.Clear();
+        }
+
+        DrawBody(context, palette, document, gutter, bodyHeight, firstRow, lastRow, firstColumn, lastColumn);
+        DrawHeader(context, palette, document, gutter, size.Width, firstColumn, lastColumn);
+    }
+
+    private void DrawBody(DrawingContext context, GridPalette palette, ParquetDocument document, double gutter, double bodyHeight, long firstRow, long lastRow, int firstColumn, int lastColumn)
+    {
+        double width = Bounds.Width;
+        double rowTop = HeaderHeight - (_verticalOffset - (firstRow * RowHeight));
+        using (context.PushClip(new Rect(0, HeaderHeight, width, bodyHeight)))
+        {
+            for (long row = firstRow; row <= lastRow; row++, rowTop += RowHeight)
+            {
+                var band = new Rect(0, rowTop, width, RowHeight);
+                if (row == SelectedRow)
+                {
+                    context.DrawRectangle(palette.SelectedRow, null, band);
+                }
+                else if ((row & 1) == 1)
+                {
+                    context.DrawRectangle(palette.Alternate, null, band);
+                }
+
+                context.DrawLine(palette.GridLine, new Point(0, rowTop + RowHeight), new Point(width, rowTop + RowHeight));
+            }
+
+            using (context.PushClip(new Rect(gutter, HeaderHeight, Math.Max(0, width - gutter), bodyHeight)))
+            {
+                DrawCells(context, palette, document, gutter, firstRow, lastRow, firstColumn, lastColumn);
+            }
+
+            // The numbers of the rows stay at the left.
+            context.DrawRectangle(palette.Header, null, new Rect(0, HeaderHeight, gutter, bodyHeight));
+            rowTop = HeaderHeight - (_verticalOffset - (firstRow * RowHeight));
+            for (long row = firstRow; row <= lastRow; row++, rowTop += RowHeight)
+            {
+                var number = Text((row + 1).ToString("N0", Culture), 0, (int)(gutter - 12));
+                number.TextAlignment = TextAlignment.Right;
+                number.SetForegroundBrush(palette.Muted);
+                context.DrawText(number, new Point(6, rowTop + ((RowHeight - number.Height) / 2)));
+            }
+
+            context.DrawLine(palette.Line, new Point(gutter, HeaderHeight), new Point(gutter, HeaderHeight + bodyHeight));
+        }
+    }
+
+    private void DrawCells(DrawingContext context, GridPalette palette, ParquetDocument document, double gutter, long firstRow, long lastRow, int firstColumn, int lastColumn)
+    {
+        for (int column = firstColumn; column <= lastColumn && column < _widths.Length; column++)
+        {
+            double left = gutter + _starts[column] - _horizontalOffset;
+            double width = _widths[column];
+            double rowTop = HeaderHeight - (_verticalOffset - (firstRow * RowHeight));
+            bool numeric = document.Columns[column].IsNumeric;
+            for (long row = firstRow; row <= lastRow; row++, rowTop += RowHeight)
+            {
+                var cell = document.Cell(row, column);
+                DrawCell(context, palette, cell, left, rowTop, width, numeric);
+                if (row == SelectedRow && column == SelectedColumn)
+                {
+                    context.DrawRectangle(null, palette.AccentPen, new Rect(left + 1, rowTop + 1, width - 2, RowHeight - 2));
+                }
+            }
+
+            context.DrawLine(palette.GridLine, new Point(left + width, HeaderHeight), new Point(left + width, Bounds.Height));
+        }
+    }
+
+    private void DrawCell(DrawingContext context, GridPalette palette, Cell cell, double left, double top, double width, bool numeric)
+    {
+        int textWidth = (int)Math.Max(1, width - (2 * CellPadding));
+        FormattedText text;
+        switch (cell.State)
+        {
+            case CellState.Value:
+                text = Text(cell.Text!, 0, textWidth);
+                text.SetForegroundBrush(palette.Text);
+                text.TextAlignment = numeric ? TextAlignment.Right : TextAlignment.Left;
+                break;
+            case CellState.Null:
+                text = Text("null", 1, textWidth);
+                text.SetForegroundBrush(palette.Muted);
+                text.TextAlignment = numeric ? TextAlignment.Right : TextAlignment.Left;
+                break;
+            case CellState.Error:
+                text = Text(cell.Text ?? "error", 0, textWidth);
+                text.SetForegroundBrush(palette.Error);
+                text.TextAlignment = TextAlignment.Left;
+                break;
+            case CellState.Loading:
+                // What is not read yet is a bar, so that the grid does not jump when it arrives.
+                context.DrawRectangle(palette.Placeholder, null, new Rect(left + CellPadding, top + 7, Math.Min(width - (2 * CellPadding), 56), RowHeight - 14), 3, 3);
+                return;
+            default:
+                return;
+        }
+
+        context.DrawText(text, new Point(left + CellPadding, top + ((RowHeight - text.Height) / 2)));
+    }
+
+    private void DrawHeader(DrawingContext context, GridPalette palette, ParquetDocument document, double gutter, double width, int firstColumn, int lastColumn)
+    {
+        context.DrawRectangle(palette.Header, null, new Rect(0, 0, width, HeaderHeight));
+        using (context.PushClip(new Rect(gutter, 0, Math.Max(0, width - gutter), HeaderHeight)))
+        {
+            for (int column = firstColumn; column <= lastColumn && column < _widths.Length; column++)
+            {
+                double left = gutter + _starts[column] - _horizontalOffset;
+                DrawColumnHeader(context, palette, document, document.Columns[column], left, _widths[column]);
+            }
+        }
+
+        // The corner has what the file as a whole is.
+        var corner = Text(Humanize.Count(document.RowCount), 1, (int)gutter - 8);
+        corner.SetForegroundBrush(palette.Muted);
+        context.DrawRectangle(palette.Header, null, new Rect(0, 0, gutter, HeaderHeight));
+        context.DrawText(corner, new Point(4, HeaderHeight - corner.Height - 6));
+        context.DrawLine(palette.Line, new Point(0, HeaderHeight), new Point(width, HeaderHeight));
+        context.DrawLine(palette.Line, new Point(gutter, 0), new Point(gutter, HeaderHeight));
+    }
+
+    private void DrawColumnHeader(DrawingContext context, GridPalette palette, ParquetDocument document, ColumnDescription column, double left, double width)
+    {
+        int textWidth = (int)Math.Max(1, width - (2 * CellPadding));
+        double x = left + CellPadding;
+        double y = 6;
+
+        var name = Text(column.Name, 2, textWidth);
+        name.SetForegroundBrush(palette.Text);
+        context.DrawText(name, new Point(x, y));
+        y += 20;
+
+        string shape = column.IsRepeated ? " · list" : string.Empty;
+        var type = Text(column.TypeText + shape, 3, textWidth);
+        type.SetForegroundBrush(palette.Accent);
+        context.DrawText(type, new Point(x, y));
+        y += 22;
+
+        var stats = document.StatsOf(column.Index);
+        string[] labels = ["nulls", "min", "max", "size"];
+        string[] values = stats is null ? ["…", "…", "…", "…"] : Describe(stats);
+        for (int line = 0; line < labels.Length; line++)
+        {
+            var label = Text(labels[line], 3, 38);
+            label.SetForegroundBrush(palette.Muted);
+            context.DrawText(label, new Point(x, y));
+            var value = Text(values[line], 4, Math.Max(1, textWidth - 40));
+            value.SetForegroundBrush(palette.Text);
+            context.DrawText(value, new Point(x + 40, y));
+            y += 18;
+        }
+
+        context.DrawLine(palette.Line, new Point(left + width, 0), new Point(left + width, HeaderHeight));
+    }
+
+    /// <summary>The lines of statistics of a column: how many nulls, the smallest and the largest value, and the size.</summary>
+    internal static string[] Describe(ColumnStats stats)
+    {
+        string nulls = "—";
+        if (stats.NullCount is { } count)
+        {
+            nulls = stats.Entries > 0 ? $"{Humanize.Count(count)}  ({count * 100.0 / stats.Entries:0.##}%)" : Humanize.Count(count);
+        }
+
+        string size = Humanize.Bytes(stats.CompressedBytes);
+        if (stats.Codecs.Length > 0)
+        {
+            size += " · " + stats.Codecs;
+        }
+
+        if (stats.Encodings.Length > 0)
+        {
+            size += " · " + stats.Encodings;
+        }
+
+        return [nulls, stats.Min ?? "—", stats.Max ?? "—", size];
+    }
+
+    /// <summary>A text for the screen, kept for the next frames: the same cells are drawn again at every frame while the grid is still.</summary>
+    private FormattedText Text(string text, int style, int width)
+    {
+        var key = (text, style, width);
+        if (!_texts.TryGetValue(key, out var formatted))
+        {
+            var typeface = style switch
+            {
+                1 => Italic,
+                2 => Bold,
+                _ => Regular,
+            };
+            double emSize = style >= 3 ? 11 : 13;
+            formatted = new FormattedText(text, Culture, FlowDirection.LeftToRight, typeface, emSize, Brushes.Black)
+            {
+                MaxTextWidth = width,
+                MaxTextHeight = 20,
+                Trimming = TextTrimming.CharacterEllipsis,
+            };
+            _texts[key] = formatted;
+        }
+
+        return formatted;
+    }
+
+    private void RebuildStarts()
+    {
+        _starts = new double[_widths.Length + 1];
+        for (int i = 0; i < _widths.Length; i++)
+        {
+            _starts[i + 1] = _starts[i] + _widths[i];
+        }
+    }
+
+    /// <summary>The column that is at a distance from the first one, in pixels.</summary>
+    private int ColumnAt(double offset)
+    {
+        if (_widths.Length == 0)
+        {
+            return 0;
+        }
+
+        int index = Array.BinarySearch(_starts, offset);
+        int column = index >= 0 ? index : ~index - 1;
+        return Math.Clamp(column, 0, _widths.Length - 1);
+    }
+
+    private void OnDocumentChanged()
+    {
+        if (_redrawPending)
+        {
+            return;
+        }
+
+        _redrawPending = true;
+        Dispatcher.UIThread.Post(
+            () =>
+            {
+                _redrawPending = false;
+                InvalidateVisual();
+            },
+            DispatcherPriority.Background);
+    }
+
+    private void Select(long row, int column)
+    {
+        if (_document is null || _document.RowCount == 0)
+        {
+            return;
+        }
+
+        row = Math.Clamp(row, 0, _document.RowCount - 1);
+        column = Math.Clamp(column, 0, Math.Max(0, _widths.Length - 1));
+        if (row == SelectedRow && column == SelectedColumn)
+        {
+            return;
+        }
+
+        SelectedRow = row;
+        SelectedColumn = column;
+        EnsureVisible(row, column);
+        SelectionChanged?.Invoke();
+        InvalidateVisual();
+    }
+
+    private void EnsureVisible(long row, int column)
+    {
+        double top = row * RowHeight;
+        double vertical = _verticalOffset;
+        if (top < vertical)
+        {
+            vertical = top;
+        }
+        else if (top + RowHeight > vertical + ViewportHeight)
+        {
+            vertical = top + RowHeight - ViewportHeight;
+        }
+
+        double horizontal = _horizontalOffset;
+        double left = _starts[column];
+        if (left < horizontal)
+        {
+            horizontal = left;
+        }
+        else if (left + _widths[column] > horizontal + ViewportWidth)
+        {
+            horizontal = left + _widths[column] - ViewportWidth;
+        }
+
+        ScrollTo(horizontal, vertical);
+    }
+
+    protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
+    {
+        base.OnPointerWheelChanged(e);
+        double step = RowHeight * 3;
+        if ((e.KeyModifiers & KeyModifiers.Shift) != 0)
+        {
+            ScrollTo(_horizontalOffset - (e.Delta.Y * 60), _verticalOffset);
+        }
+        else
+        {
+            ScrollTo(_horizontalOffset - (e.Delta.X * 60), _verticalOffset - (e.Delta.Y * step));
+        }
+
+        e.Handled = true;
+    }
+
+    protected override void OnPointerPressed(PointerPressedEventArgs e)
+    {
+        base.OnPointerPressed(e);
+        Focus();
+        var point = e.GetCurrentPoint(this);
+        if (_document is null || !point.Properties.IsLeftButtonPressed)
+        {
+            return;
+        }
+
+        var position = point.Position;
+        int border = BorderAt(position);
+        if (border >= 0)
+        {
+            _resizing = border;
+            _resizeFrom = position.X;
+            _resizeWidth = _widths[border];
+            e.Pointer.Capture(this);
+            return;
+        }
+
+        if (position.Y >= HeaderHeight && position.X >= GutterWidth)
+        {
+            Select((long)Math.Floor((position.Y - HeaderHeight + _verticalOffset) / RowHeight), ColumnAt(position.X - GutterWidth + _horizontalOffset));
+        }
+    }
+
+    protected override void OnPointerMoved(PointerEventArgs e)
+    {
+        base.OnPointerMoved(e);
+        var position = e.GetPosition(this);
+        if (_resizing >= 0)
+        {
+            _widths[_resizing] = Math.Max(MinColumnWidth, _resizeWidth + position.X - _resizeFrom);
+            RebuildStarts();
+            _texts.Clear();
+            ViewChanged?.Invoke();
+            InvalidateVisual();
+            return;
+        }
+
+        Cursor = BorderAt(position) >= 0 ? new Cursor(StandardCursorType.SizeWestEast) : null;
+        UpdateToolTip(position);
+    }
+
+    /// <summary>The tip of the header that the pointer is on: what is cut in it (the name, the smallest and the largest value) whole; and of a cell, its text.</summary>
+    private void UpdateToolTip(Point position)
+    {
+        string? tip = null;
+        if (_document is { } document && position.X >= GutterWidth)
+        {
+            int column = ColumnAt(position.X - GutterWidth + _horizontalOffset);
+            if (position.Y < HeaderHeight)
+            {
+                var description = document.Columns[column];
+                tip = document.StatsOf(column)?.Describe(description) ?? description.Name;
+            }
+            else if (position.Y < Bounds.Height)
+            {
+                long row = (long)Math.Floor((position.Y - HeaderHeight + _verticalOffset) / RowHeight);
+                string? text = document.FullText(row, column);
+                tip = text is { Length: > 24 } ? text : null;
+            }
+        }
+
+        if (!string.Equals(ToolTip.GetTip(this) as string, tip, StringComparison.Ordinal))
+        {
+            ToolTip.SetTip(this, tip);
+        }
+    }
+
+    protected override void OnPointerReleased(PointerReleasedEventArgs e)
+    {
+        base.OnPointerReleased(e);
+        if (_resizing >= 0)
+        {
+            _resizing = -1;
+            e.Pointer.Capture(null);
+        }
+    }
+
+    /// <summary>The column whose right border is at a position of the header, to drag it.</summary>
+    private int BorderAt(Point position)
+    {
+        if (_document is null || position.Y > HeaderHeight || position.X < GutterWidth)
+        {
+            return -1;
+        }
+
+        double x = position.X - GutterWidth + _horizontalOffset;
+        int column = ColumnAt(x);
+        double right = _starts[column + 1];
+        if (Math.Abs(x - right) <= ResizeHandle)
+        {
+            return column;
+        }
+
+        return column > 0 && Math.Abs(x - _starts[column]) <= ResizeHandle ? column - 1 : -1;
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (_document is null || _document.RowCount == 0)
+        {
+            return;
+        }
+
+        if (SelectedRow < 0 && e.Key is Key.Down or Key.Up or Key.Left or Key.Right or Key.PageDown or Key.PageUp or Key.Home or Key.End)
+        {
+            // With nothing selected, the first key selects the cell that is at the top left of the screen.
+            Select((long)Math.Floor(_verticalOffset / RowHeight), ColumnAt(_horizontalOffset));
+            e.Handled = true;
+            return;
+        }
+
+        long row = Math.Max(SelectedRow, 0);
+        int column = Math.Max(SelectedColumn, 0);
+        long page = Math.Max(1, (long)(ViewportHeight / RowHeight) - 1);
+        bool control = (e.KeyModifiers & KeyModifiers.Control) != 0;
+        switch (e.Key)
+        {
+            case Key.Down: row++; break;
+            case Key.Up: row--; break;
+            case Key.Left: column--; break;
+            case Key.Right: column++; break;
+            case Key.PageDown: row += page; break;
+            case Key.PageUp: row -= page; break;
+            case Key.Home when control: row = 0; break;
+            case Key.End when control: row = _document.RowCount - 1; break;
+            case Key.Home: column = 0; break;
+            case Key.End: column = _widths.Length - 1; break;
+            case Key.C when control:
+                _ = CopyAsync();
+                e.Handled = true;
+                return;
+            default: return;
+        }
+
+        Select(row, column);
+        e.Handled = true;
+    }
+
+    /// <summary>Copies the text of the selected cell, all of it.</summary>
+    public async Task CopyAsync()
+    {
+        if (_document is null || SelectedRow < 0 || TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard)
+        {
+            return;
+        }
+
+        await clipboard.SetTextAsync(_document.FullText(SelectedRow, SelectedColumn) ?? string.Empty);
+    }
+}
