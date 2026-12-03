@@ -376,4 +376,30 @@ public class FilterTests
 
         await Assert.That(rows).IsEquivalentTo([12L]);
     }
+
+    [Test]
+    public async Task BytesAreComparedAtTheirStartAndTheirEnd_AndABooleanCanBeSaidAsNo()
+    {
+        using var folder = new TempFolder();
+        using var document = ParquetDocument.Open(Sample(folder));
+
+        await Assert.That(await Apply(document, Where(document, "Blob", FilterOperator.StartsWith, "0xDEAD"))).IsEquivalentTo(Expected(item => item.Blob is not null));
+        await Assert.That(await Apply(document, Where(document, "Blob", FilterOperator.EndsWith, "0xBEEF"))).IsEquivalentTo(Expected(item => item.Blob is not null));
+        await Assert.That(await Apply(document, Where(document, "Blob", FilterOperator.EndsWith, "0xDEAD"))).IsEmpty();
+        await Assert.That(await Apply(document, Where(document, "Flag", FilterOperator.EqualTo, "no"))).IsEquivalentTo(Expected(item => !item.Flag));
+        await Assert.That(Where(document, "Flag", FilterOperator.EqualTo, "0").TryCompile(false, out var compiled, out _)).IsTrue();
+        await Assert.That(compiled).IsNotNull();
+    }
+
+    [Test]
+    public async Task AnInt96ColumnNeedsADateAndTime()
+    {
+        using var folder = new TempFolder();
+        using var document = ParquetDocument.Open(folder.WriteInt96("legacy.parquet"));
+
+        var condition = Where(document, "legacy", FilterOperator.EqualTo, "never");
+
+        await Assert.That(condition.TryCompile(false, out _, out var error)).IsFalse();
+        await Assert.That(error).Contains("date");
+    }
 }
