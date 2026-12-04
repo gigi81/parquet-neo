@@ -124,6 +124,9 @@ internal sealed class ColumnChunk
     /// <summary>The number of rows.</summary>
     public int Rows { get; }
 
+    /// <summary>The values of the entries, or <c>null</c> for a chunk that could not be read.</summary>
+    public IValueStore? Store => _store;
+
     /// <summary>The bytes the chunk takes in memory.</summary>
     public long SizeBytes { get; }
 

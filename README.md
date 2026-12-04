@@ -34,7 +34,7 @@ installs everything. To take less, install the packages you need (each brings th
 | `ParquetNeo.OpenTelemetry` | `AddParquetNeoInstrumentation()`: subscribes an OpenTelemetry tracer provider and meter provider to ParquetNeo |
 | `ParquetNeo.All` | all of the above, in one package |
 
-And, not as a package, `src/ParquetNeo.Gui`: a [desktop viewer](docs/articles/gui.md) for Windows, macOS and Linux, which opens a file at once, shows the statistics of its columns at the top, reads rows as you scroll to them, and filters them by conditions on any column (skipping the row groups whose statistics rule them out). CI builds it for Windows (a zip to unzip and run, with nothing to install and no administrator rights) and keeps it as a download of each run.
+And, not as a package, `src/ParquetNeo.Gui`: a [desktop viewer](docs/articles/gui.md) for Windows, macOS and Linux, which opens a file at once, shows the statistics of its columns at the top, reads rows as you scroll to them, and filters them by conditions on any column (skipping the row groups whose statistics rule them out) and sorts them, ascending or descending, by a click on a header. CI builds it for Windows (a zip to unzip and run, with nothing to install and no administrator rights) and keeps it as a download of each run.
 
 ## Goals
 

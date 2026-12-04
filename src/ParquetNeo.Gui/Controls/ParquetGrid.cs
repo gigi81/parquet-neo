@@ -21,6 +21,7 @@ internal sealed class ParquetGrid : Control
     private const double MinColumnWidth = 48;
     private const double CellPadding = 8;
     private const double ResizeHandle = 4;
+    private const int SortMarkWidth = 16;
     private const int TextCacheLimit = 6000;
 
     private static readonly CultureInfo Culture = CultureInfo.InvariantCulture;
@@ -40,6 +41,7 @@ internal sealed class ParquetGrid : Control
     private double _resizeWidth;
     private bool _redrawPending;
     private IReadOnlySet<int> _filteredColumns = new HashSet<int>();
+    private int _pressedHeader = -1;
 
     public ParquetGrid()
     {
@@ -60,6 +62,9 @@ internal sealed class ParquetGrid : Control
 
     /// <summary>Raised when a person asks, from the menu of a header or of a cell, for the rows to be filtered by a column.</summary>
     public event Action<FilterCondition>? FilterRequested;
+
+    /// <summary>Raised when a person asks, by clicking a header or from its menu, for the rows to be ordered by a column (or, with <c>null</c>, to be as they are in the file).</summary>
+    public event Action<SortSpec?>? SortRequested;
 
     /// <summary>The columns that the rows are filtered by: their header is marked.</summary>
     public IReadOnlySet<int> FilteredColumns
@@ -334,9 +339,17 @@ internal sealed class ParquetGrid : Control
         double x = left + CellPadding;
         double y = 6;
 
-        var name = Text(column.Name, 2, textWidth);
+        bool sorted = document.Sort is { } sort && sort.Column == column.Index;
+        var name = Text(column.Name, 2, sorted ? Math.Max(1, textWidth - SortMarkWidth) : textWidth);
         name.SetForegroundBrush(palette.Text);
         context.DrawText(name, new Point(x, y));
+        if (sorted)
+        {
+            var mark = Text(document.Sort!.Value.Descending ? "▼" : "▲", 2, SortMarkWidth);
+            mark.SetForegroundBrush(palette.Accent);
+            context.DrawText(mark, new Point(left + width - CellPadding - SortMarkWidth + 4, y));
+        }
+
         y += 20;
 
         string shape = column.IsRepeated ? " · list" : string.Empty;
@@ -584,6 +597,49 @@ internal sealed class ParquetGrid : Control
         {
             Select((long)Math.Floor((position.Y - HeaderHeight + _verticalOffset) / RowHeight), ColumnAt(position.X - GutterWidth + _horizontalOffset));
         }
+        else if (position.Y < HeaderHeight && position.X >= GutterWidth)
+        {
+            _pressedHeader = ColumnAt(position.X - GutterWidth + _horizontalOffset);
+        }
+    }
+
+    /// <summary>What a click on a header does to the order: ascending, then descending, then the order of the file; another column starts again at ascending.</summary>
+    internal static SortSpec? NextSort(SortSpec? current, int column) => current switch
+    {
+        { } sort when sort.Column == column => sort.Descending ? null : sort with { Descending = true },
+        _ => new SortSpec(column, false),
+    };
+
+    private void ClickHeader(int column)
+    {
+        if (_document is { } document && column >= 0 && column < document.Columns.Count && !document.Columns[column].IsRepeated)
+        {
+            SortRequested?.Invoke(NextSort(document.Sort, column));
+        }
+    }
+
+    /// <summary>The sorts that the menu at a position offers, for the column that is there.</summary>
+    internal IReadOnlyList<(string Header, SortSpec? Sort)> SortChoices(Point position)
+    {
+        if (_document is not { } document || position.X < GutterWidth)
+        {
+            return [];
+        }
+
+        var column = document.Columns[ColumnAt(position.X - GutterWidth + _horizontalOffset)];
+        var choices = new List<(string Header, SortSpec? Sort)>();
+        if (!column.IsRepeated)
+        {
+            choices.Add(($"Sort {column.Name} ascending", new SortSpec(column.Index, false)));
+            choices.Add(($"Sort {column.Name} descending", new SortSpec(column.Index, true)));
+        }
+
+        if (document.Sort is not null)
+        {
+            choices.Add(("Clear the sort", null));
+        }
+
+        return choices;
     }
 
     /// <summary>The menu of a header or of a cell: to show only the rows that have the same value, or have another one, or have any.</summary>
@@ -594,6 +650,19 @@ internal sealed class ParquetGrid : Control
         {
             var item = new MenuItem { Header = header };
             item.Click += (_, _) => FilterRequested?.Invoke(condition);
+            items.Add(item);
+        }
+
+        var sorts = SortChoices(position);
+        if (items.Count > 0 && sorts.Count > 0)
+        {
+            items.Add(new Separator());
+        }
+
+        foreach (var (header, sort) in sorts)
+        {
+            var item = new MenuItem { Header = header };
+            item.Click += (_, _) => SortRequested?.Invoke(sort);
             items.Add(item);
         }
 
@@ -714,6 +783,15 @@ internal sealed class ParquetGrid : Control
         {
             _resizing = -1;
             e.Pointer.Capture(null);
+        }
+
+        // A header that is pressed and released with the pointer still on it was clicked.
+        int pressed = _pressedHeader;
+        _pressedHeader = -1;
+        var position = e.GetPosition(this);
+        if (pressed >= 0 && position.Y < HeaderHeight && position.X >= GutterWidth && ColumnAt(position.X - GutterWidth + _horizontalOffset) == pressed)
+        {
+            ClickHeader(pressed);
         }
     }
 

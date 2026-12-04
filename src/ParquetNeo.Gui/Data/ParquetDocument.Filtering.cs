@@ -43,6 +43,7 @@ internal sealed partial class ParquetDocument
 
         FilterScan? old;
         FilterScan? scan = null;
+        SortJob? oldSort;
         lock (_gate)
         {
             if (_disposed)
@@ -50,6 +51,10 @@ internal sealed partial class ParquetDocument
                 return;
             }
 
+            // The order is of the rows that the filter let through: it is made again when the new filter is done.
+            oldSort = _sortJob;
+            _sortJob = null;
+            _rowOrder = null;
             old = _scan;
             if (conditions.Count > 0)
             {
@@ -62,12 +67,16 @@ internal sealed partial class ParquetDocument
         }
 
         old?.Stop();
+        oldSort?.Stop();
         RowsChanged?.Invoke();
         Changed?.Invoke();
-        if (scan is not null)
+        if (scan is null)
         {
-            scan.Start(ScanWorker, Math.Min(MaxWorkers, Math.Max(1, RowGroupCount)));
+            StartSort();
+            return;
         }
+
+        scan.Start(ScanWorker, Math.Min(MaxWorkers, Math.Max(1, RowGroupCount)));
     }
 
     private void CancelScan()
@@ -80,6 +89,14 @@ internal sealed partial class ParquetDocument
         }
 
         scan?.Stop();
+        SortJob? sort;
+        lock (_gate)
+        {
+            sort = _sortJob;
+            _sortJob = null;
+        }
+
+        sort?.Stop();
     }
 
     /// <summary>A worker of a scan: takes the next row group that nobody is scanning, until there are none.</summary>
@@ -280,10 +297,12 @@ internal sealed partial class ParquetDocument
         /// <summary>A row group was scanned: when the ones before it are too, the rows found are shown.</summary>
         public void Done(int group, GroupHits hits)
         {
+            bool finished;
             lock (_lock)
             {
                 _results[group] = hits;
                 _done++;
+                finished = _done == _results.Length;
                 long now = Stopwatch.GetTimestamp();
                 if (_done < _results.Length && now - _lastPublish < PublishInterval)
                 {
@@ -312,6 +331,10 @@ internal sealed partial class ParquetDocument
 
             _document.RowsChanged?.Invoke();
             _document.Changed?.Invoke();
+            if (finished)
+            {
+                _document.OnFilterScanned(this);
+            }
         }
     }
 }

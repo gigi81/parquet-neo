@@ -87,6 +87,12 @@ internal sealed class RowSelection
     /// <summary>How many row groups are in it.</summary>
     public int Groups => _hits.Length;
 
+    /// <summary>Where the rows of a row group start among the rows of the selection.</summary>
+    public long StartOf(int group) => _starts[group];
+
+    /// <summary>The rows of a row group that are in the selection.</summary>
+    public GroupHits HitsOf(int group) => _hits[group];
+
     /// <summary>How many rows of a row group are in the selection.</summary>
     public int HitsIn(int group) => _hits[group].Count;
 

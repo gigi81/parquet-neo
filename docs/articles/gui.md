@@ -76,13 +76,34 @@ that condition is left out until it is.
   what is kept is the position of each row that holds the filter, nothing for a row group of which every row does. A text filter on every
   row of that file takes about 250 ms.
 
+## Sorting the rows
+
+![The window with its rows in order by a text column, descending: the header has a mark](gui-sorting.png)
+
+**Click a header** to put the rows in order by that column: the first click is ascending (▲), the second descending (▼), the third puts the
+rows back in the order of the file, and a click on another column starts again at ascending. The right click on a header or a cell offers the
+same (*Sort … ascending*, *Sort … descending*, *Clear the sort*). The status bar says *sorted by Name ▼*, or how far the reading of the column is.
+
+- The rows that have no value (null, or NaN) are **last**, whichever way the order goes, and rows with the same value stay in the order of the file.
+- Numbers, dates, times, timestamps, booleans, exact decimals and unsigned integers are ordered as what they are; text, bytes and UUIDs are ordered
+  by their bytes, so with text capital letters come before small ones (*Zebra* before *apple*) and accents after the letters. A column that is a
+  list (`tags[]`) cannot be ordered by.
+- It works with the filters: the rows that a filter lets through are the ones in order, and when the filter changes the order is made again (it
+  waits for the scan of the filter to finish).
+- The numbers at the left of the rows stay the numbers of the rows **in the file**, so you can see where a row was.
+- **What it costs.** The whole column is read once (up to four row groups at a time, without filling the cache) and what is kept is the order,
+  4 bytes per row, plus the column while it is put in order. A file of a million rows is ordered by a number in about 260 ms and by text in about
+  450 ms. After that, the grid reads the cells of the rows that are on the screen, which are in as many row groups as the order scatters them
+  into, so the first screen after ordering a very large file by a column with no order in the file can take a moment.
+
 | Keys and mouse | |
 |---|---|
 | Arrow keys, Page Up/Down, Home/End, Ctrl+Home/End | move the selected cell |
 | Ctrl+C | copy the whole text of the selected cell |
 | Ctrl+O | open a file |
 | Ctrl+F | open or close the filters |
-| Right click | filter by the column, or by the value of the cell |
+| Right click | filter by the column, or by the value of the cell; sort by the column |
+| Click on a header | order the rows by the column: ascending, descending, as in the file |
 | Mouse wheel, Shift + wheel | scroll the rows, the columns |
 | Drag the border of a header | resize a column |
 | Go to row… (toolbar) | scroll to a row |
@@ -105,7 +126,8 @@ text about 60 ms, and what is kept in memory is a few megabytes. (`LargeFileTest
 ## Limits
 
 - It reads files from the disk; there is no reading from S3 or Azure yet, although the libraries it is built on have it.
-- It does not sort or edit: the rows are shown in the order of the file (filtered, if you ask).
+- It does not edit. Sorting is by one column at a time, the text is ordered by its bytes (not by language), and the order is kept in memory, 4 bytes
+  per row, and the column that is ordered by is read whole to make it: a file of a billion rows takes gigabytes and a long time.
 - A filter keeps the position of each row that holds it, 4 bytes each: a filter that lets through most of a file of a billion rows takes gigabytes.
 - Filters are about one column at a time: there is no *between* (use two conditions), no list of values, and no condition that compares two columns.
 - A list that is inside another list is shown flattened, as one list of all its values.

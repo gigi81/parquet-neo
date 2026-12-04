@@ -39,6 +39,12 @@ public sealed partial class MainWindow : Window
             FilterButton.IsChecked = true;
             _filters.Add(condition);
         };
+        _grid.Canvas.SortRequested += sort =>
+        {
+            _document?.SetSort(sort);
+            _grid.Canvas.ResetRows();
+            ShowStatus();
+        };
         _filters.Changed += ApplyFilters;
         FilterButton.IsCheckedChanged += (_, _) => FilterHost.IsVisible = FilterButton.IsChecked == true;
 
@@ -240,7 +246,7 @@ public sealed partial class MainWindow : Window
         }
 
         string rows = document.IsFiltered ? $"{Humanize.Count(document.RowCount)} of {Humanize.Count(document.TotalRows)} rows" : $"{Humanize.Count(document.TotalRows)} rows";
-        SummaryText.Text = $"{rows} · {Humanize.Count(document.Columns.Count)} columns · {document.RowGroupCount} row groups · {Humanize.Bytes(document.FileSize)}";
+        SummaryText.Text = $"{rows} · {Humanize.Count(document.Columns.Count)} columns · {document.RowGroupCount} row groups · {Humanize.Bytes(document.FileSize)}{SortText(document)}";
         _filters.ShowProgress(document);
         int loading = document.Loading;
         LoadText.Text = $"{(loading > 0 ? $"reading {loading} · " : string.Empty)}memory {Humanize.Bytes(document.CacheBytes)}";
@@ -248,6 +254,29 @@ public sealed partial class MainWindow : Window
         {
             ShowSelection();
         }
+    }
+
+    /// <summary>What is said of the order of the rows: by which column, or how far the reading of it is, or why it is not.</summary>
+    internal static string SortText(ParquetDocument document)
+    {
+        if (document.Sort is not { } sort)
+        {
+            return string.Empty;
+        }
+
+        string column = document.Columns[sort.Column].Name;
+        var progress = document.SortProgress;
+        if (progress.Error is { } error)
+        {
+            return $" · not sorted by {column}: {error}";
+        }
+
+        if (progress.Active)
+        {
+            return progress.Groups > 0 ? $" · sorting by {column}: {progress.Phase} {progress.GroupsDone} of {progress.Groups}" : $" · sorting by {column}: {progress.Phase}";
+        }
+
+        return $" · sorted by {column} {(sort.Descending ? "▼" : "▲")}";
     }
 
     private async Task ShowInfoAsync()

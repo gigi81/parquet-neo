@@ -85,7 +85,7 @@ internal sealed partial class ParquetDocument : IDisposable
     public long TotalRows => GroupStarts[^1];
 
     /// <summary>The rows the grid shows: all of the file, or the ones that the filter lets through (so far, while it is scanning).</summary>
-    public long RowCount => _selection?.Count ?? TotalRows;
+    public long RowCount => _rowOrder?.Length ?? _selection?.Count ?? TotalRows;
 
     public int RowGroupCount => _file.RowGroupCount;
 
@@ -142,8 +142,21 @@ internal sealed partial class ParquetDocument : IDisposable
     private bool Locate(long row, out int group, out int rowInGroup)
     {
         var selection = _selection;
+        var order = _rowOrder;
         group = 0;
         rowInGroup = 0;
+        if (order is not null)
+        {
+            if (row < 0 || row >= order.Length)
+            {
+                return false;
+            }
+
+            group = GroupOf(order[row]);
+            rowInGroup = (int)(order[row] - GroupStarts[group]);
+            return true;
+        }
+
         if (selection is null)
         {
             if (row < 0 || row >= TotalRows)
@@ -178,6 +191,11 @@ internal sealed partial class ParquetDocument : IDisposable
 
         fileRow = Math.Clamp(fileRow, 0, TotalRows - 1);
         var selection = _selection;
+        if (_rowOrder is { } order)
+        {
+            return PositionOfFileRow(order, fileRow);
+        }
+
         if (selection is null)
         {
             return fileRow;
@@ -253,16 +271,44 @@ internal sealed partial class ParquetDocument : IDisposable
         }
 
         var selection = _selection;
-        if (!Locate(Math.Clamp(firstRow, 0, count - 1), out int firstGroup, out _) || !Locate(Math.Clamp(lastRow, 0, count - 1), out int lastGroup, out _))
-        {
-            return;
-        }
-
+        var rowOrder = _rowOrder;
+        firstRow = Math.Clamp(firstRow, 0, count - 1);
+        lastRow = Math.Clamp(lastRow, firstRow, count - 1);
         firstColumn = Math.Clamp(firstColumn, 0, Columns.Count - 1);
         lastColumn = Math.Clamp(lastColumn, firstColumn, Columns.Count - 1);
 
+        // The row groups the rows are in: the ones from the first row to the last when the rows are in the order of the file, and
+        // whichever they are in when they are not.
+        int firstGroup = 0;
+        int lastGroup = 0;
+        var groups = new SortedSet<int>();
+        if (rowOrder is null)
+        {
+            if (!Locate(firstRow, out firstGroup, out _) || !Locate(lastRow, out lastGroup, out _))
+            {
+                return;
+            }
+
+            for (int group = firstGroup; group <= lastGroup; group++)
+            {
+                if (selection is null || selection.HitsIn(group) > 0)
+                {
+                    groups.Add(group);
+                }
+            }
+        }
+        else
+        {
+            for (long row = firstRow; row <= lastRow; row++)
+            {
+                groups.Add(GroupOf(rowOrder[row]));
+            }
+        }
+
         // The grid asks at every frame: what it asked for the last time is already being read or in memory.
-        var request = (firstGroup, lastGroup, firstColumn, lastColumn, Math.Sign(direction));
+        var request = rowOrder is null
+            ? (firstGroup, lastGroup, firstColumn, lastColumn, Math.Sign(direction))
+            : ((int)firstRow, (int)lastRow, firstColumn, lastColumn, Math.Sign(direction));
         if (request == _lastRequest)
         {
             return;
@@ -272,13 +318,8 @@ internal sealed partial class ParquetDocument : IDisposable
 
         var order = new List<ChunkKey>();
         var wanted = new HashSet<ChunkKey>();
-        for (int group = firstGroup; group <= lastGroup; group++)
+        foreach (int group in groups)
         {
-            if (selection is not null && selection.HitsIn(group) == 0)
-            {
-                continue;
-            }
-
             for (int column = firstColumn; column <= lastColumn; column++)
             {
                 var key = new ChunkKey(group, column);
@@ -291,7 +332,7 @@ internal sealed partial class ParquetDocument : IDisposable
         int step = direction >= 0 ? 1 : -1;
         int edge = direction >= 0 ? lastGroup : firstGroup;
         int ahead = selection is null ? edge + step : selection.NextGroupWithRows(edge, step);
-        if (ahead >= 0 && ahead < RowGroupCount && _cache.Bytes < _cache.Budget / 2)
+        if (rowOrder is null && ahead >= 0 && ahead < RowGroupCount && _cache.Bytes < _cache.Budget / 2)
         {
             for (int column = firstColumn; column <= lastColumn; column++)
             {
