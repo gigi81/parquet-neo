@@ -1,0 +1,47 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    A desktop application, not a library: it is not packed, it is not part of ParquetNeo.All, and it has no XML documentation file
+    (the rule that every public member of a package is documented is for packages).
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFrameworks>net10.0</TargetFrameworks>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- The icon of the executable (Windows shows it in the explorer, the task bar and the title bar); app.svg is what it is drawn from. -->
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <AssemblyName>ParquetNeo.Gui</AssemblyName>
+    <RootNamespace>ParquetNeo.Gui</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Avalonia sends the name of the project, its target framework and its version to its servers at every build; nothing here does that. -->
+    <PackageReference Include="Avalonia.BuildServices" ExcludeAssets="all" PrivateAssets="all" />
+    <PackageReference Include="Avalonia" />
+    <PackageReference Include="Avalonia.Desktop" />
+    <PackageReference Include="Avalonia.Themes.Fluent" />
+    <PackageReference Include="Avalonia.Fonts.Inter" />
+    <!-- Only what it uses: the reader, and the codecs to read the files of any writer. -->
+    <ProjectReference Include="..\ParquetNeo\ParquetNeo.csproj" />
+    <ProjectReference Include="..\ParquetNeo.Compression.Snappy\ParquetNeo.Compression.Snappy.csproj" />
+    <ProjectReference Include="..\ParquetNeo.Compression.Lz4\ParquetNeo.Compression.Lz4.csproj" />
+    <ProjectReference Include="..\ParquetNeo.Compression.Zstd\ParquetNeo.Compression.Zstd.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The icon of the window, on every platform. -->
+    <AvaloniaResource Include="Assets\app.png" />
+    <!-- The icon that macOS shows in the Dock (the same, with the margin that macOS icons have); app.icns is for a bundle (see the docs). -->
+    <AvaloniaResource Include="Assets\app-dock.png" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="ParquetNeo.Gui.Tests" />
+  </ItemGroup>
+
+</Project>

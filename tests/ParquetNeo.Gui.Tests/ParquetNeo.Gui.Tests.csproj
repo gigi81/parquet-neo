@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- The application is for net10.0 only. -->
+    <TargetFrameworks>net10.0</TargetFrameworks>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- See the project of the application: no build telemetry. -->
+    <PackageReference Include="Avalonia.BuildServices" ExcludeAssets="all" PrivateAssets="all" />
+    <PackageReference Include="Avalonia.Headless" />
+    <PackageReference Include="Avalonia.Skia" />
+    <ProjectReference Include="..\..\src\ParquetNeo.Gui\ParquetNeo.Gui.csproj" />
+    <!-- To write the files of the tests. -->
+    <ProjectReference Include="..\..\src\ParquetNeo.Serialization\ParquetNeo.Serialization.csproj" />
+  </ItemGroup>
+
+</Project>

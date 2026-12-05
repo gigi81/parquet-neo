@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
 
+# Nothing here writes to the repository: the jobs read it, and upload what they build as artifacts (which has a token of its own).
+permissions:
+  contents: read
+
 jobs:
   build-and-test:
     runs-on: ${{ matrix.os }}
@@ -92,3 +96,287 @@ jobs:
           name: packages
           path: packages/*
           if-no-files-found: error
+
+  gui-windows:
+    # The desktop viewer for Windows, ready to download and try: a zip of a self-contained build, so that there is no installer, no .NET to
+    # install and no administrator rights to ask for (unzip, run ParquetNeo.Gui.exe). It is built here, on Linux, for each processor.
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        rid: [win-x64, win-arm64]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the name of the build has the version, from the tags
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json # the SDK to build with: 11
+          dotnet-version: 10.0.x
+
+      - name: Publish and zip
+        shell: bash
+        run: |
+          version=$(git describe --tags --always)
+          name="ParquetNeo.Gui-${version}-${{ matrix.rid }}"
+          dotnet publish src/ParquetNeo.Gui -c Release -f net10.0 -r "${{ matrix.rid }}" --self-contained true -p:PublishReadyToRun=true -o "dist/$name"
+          # Debug symbols (the native ones of Skia are over 100 MB), the XML documentation of the libraries and the tool that makes dumps are not for someone who tries it.
+          rm -f "dist/$name"/*.pdb "dist/$name"/*.xml "dist/$name/createdump.exe"
+          cp build/gui-windows-readme.txt "dist/$name/README.txt"
+          (cd dist && zip -qr -9 "../$name.zip" "$name")
+          echo "ZIP=$name.zip" >> "$GITHUB_ENV"
+          ls -la "$name.zip"
+          echo "### ${{ matrix.rid }}: \`$name.zip\` ($(du -h "$name.zip" | cut -f1))" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the build
+        # The zip itself, not a zip of it: what is downloaded is the file to unzip and run.
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ env.ZIP }}
+          archive: false
+          if-no-files-found: error
+
+  gui-windows-smoke:
+    # The build on Windows itself: it starts, opens a file, and its window is there and answers.
+    needs: gui-windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: ParquetNeo.Gui-*-win-x64.zip
+          path: download
+          skip-decompress: true # it is the zip to unzip
+
+      - name: Unzip
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem download -Recurse -Filter *.zip | Select-Object -First 1
+          Expand-Archive -Path $zip.FullName -DestinationPath app
+          $exe = Get-ChildItem app -Recurse -Filter ParquetNeo.Gui.exe | Select-Object -First 1
+          "EXE=$($exe.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Write a file to open
+        shell: pwsh
+        run: |
+          python -m pip install --quiet pyarrow
+          python build/gui-sample.py "$env:RUNNER_TEMP\sample.parquet" 20000
+
+      - name: Start it with the file, and look at it
+        shell: pwsh
+        run: |
+          $process = Start-Process -FilePath $env:EXE -ArgumentList "`"$env:RUNNER_TEMP\sample.parquet`"" -PassThru
+          $title = ""
+          for ($i = 0; $i -lt 30; $i++) {
+            Start-Sleep -Seconds 1
+            $process.Refresh()
+            if ($process.HasExited) { throw "The viewer exited with code $($process.ExitCode)." }
+            $title = $process.MainWindowTitle
+            if ($title -like "*sample.parquet*") { break }
+          }
+          Start-Sleep -Seconds 2
+          $process.Refresh()
+          Write-Host "Window title: $title"
+          if ($title -notlike "*sample.parquet*") { throw "The window did not show the file (its title is '$title')." }
+          if (-not $process.Responding) { throw "The window does not answer." }
+
+          # A picture of the screen, to look at.
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $screen = [System.Windows.Forms.SystemInformation]::VirtualScreen
+          $bitmap = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
+          $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+          $graphics.CopyFromScreen($screen.Left, $screen.Top, 0, 0, $bitmap.Size)
+          $bitmap.Save("$env:RUNNER_TEMP\viewer-on-windows.png", [System.Drawing.Imaging.ImageFormat]::Png)
+          Stop-Process -Id $process.Id -Force
+
+      - name: Upload the picture
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ runner.temp }}\viewer-on-windows.png
+          archive: false
+          if-no-files-found: warn
+
+
+  gui-linux:
+    # The desktop viewer for Linux: a .deb (Debian, Ubuntu and what comes from them) and a .tar.gz with an install script (any distribution), each
+    # self-contained (.NET is in them), with the entry of the menu, the icon and the Parquet file type. Built here for each processor.
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        rid: [linux-x64, linux-arm64]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the name of the build has the version, from the tags
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json # the SDK to build with: 11
+          dotnet-version: 10.0.x
+
+      - name: Package
+        shell: bash
+        run: |
+          build/gui-linux.sh "${{ matrix.rid }}" dist
+          echo "TAR=$(ls dist/*.tar.gz)" >> "$GITHUB_ENV"
+          echo "DEB=$(ls dist/*.deb)" >> "$GITHUB_ENV"
+          for file in dist/*; do echo "### ${{ matrix.rid }}: \`$(basename "$file")\` ($(du -h "$file" | cut -f1))" >> "$GITHUB_STEP_SUMMARY"; done
+
+      - name: Upload the .tar.gz
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ env.TAR }}
+          archive: false
+          if-no-files-found: error
+
+      - name: Upload the .deb
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ env.DEB }}
+          archive: false
+          if-no-files-found: error
+
+  gui-linux-smoke:
+    # The .deb on Linux itself: it installs, the entry of the menu is valid, and the program starts, opens a file and shows it in a window of the
+    # class that the entry names (which is how the task bar finds the icon of a window).
+    needs: gui-linux
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: parquetneo_*_amd64.deb
+          path: download
+          skip-decompress: true
+
+      - name: Install the package
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq "$(find "$PWD/download" -name '*.deb' | head -1)" xvfb xdotool x11-utils imagemagick desktop-file-utils
+          desktop-file-validate /usr/share/applications/parquetneo.desktop
+          test -x /usr/bin/parquetneo
+          test -f /usr/share/icons/hicolor/scalable/apps/parquetneo.svg
+          grep -q "parquet" /usr/share/mime/globs2
+
+      - name: Write a file to open
+        run: |
+          python3 -m pip install --quiet pyarrow
+          python3 build/gui-sample.py "$RUNNER_TEMP/sample.parquet" 20000
+
+      - name: Start it with the file, and look at it
+        run: |
+          Xvfb :99 -screen 0 1400x900x24 &
+          export DISPLAY=:99
+          sleep 2
+          parquetneo "$RUNNER_TEMP/sample.parquet" > "$RUNNER_TEMP/viewer.log" 2>&1 &
+          pid=$!
+          window=""
+          for i in $(seq 1 30); do
+            sleep 1
+            kill -0 "$pid" 2>/dev/null || { cat "$RUNNER_TEMP/viewer.log"; echo "The viewer exited."; exit 1; }
+            window="$(xdotool search --name 'sample.parquet' | head -1 || true)"
+            [ -n "$window" ] && break
+          done
+          [ -n "$window" ] || { cat "$RUNNER_TEMP/viewer.log"; echo "The window did not show the file."; exit 1; }
+          echo "Window title: $(xdotool getwindowname "$window")"
+          xprop -id "$window" WM_CLASS | tee "$RUNNER_TEMP/class.txt"
+          grep -q '"ParquetNeo.Gui"' "$RUNNER_TEMP/class.txt" || { echo "The class of the window is not the one of parquetneo.desktop (StartupWMClass)."; exit 1; }
+          sleep 2
+          kill -0 "$pid" # still there
+          import -window root "$RUNNER_TEMP/viewer-on-linux.png"
+          kill "$pid"
+
+      - name: Upload the picture
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ runner.temp }}/viewer-on-linux.png
+          archive: false
+          if-no-files-found: warn
+
+  gui-macos:
+    # The desktop viewer for macOS: ParquetNeo.app (with its icon, signed ad hoc, as the Macs with Apple silicon ask) in a zip, for Apple silicon and
+    # for Intel. Built on macOS, which has codesign and ditto.
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        rid: [osx-arm64, osx-x64]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the name of the build has the version, from the tags
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json # the SDK to build with: 11
+          dotnet-version: 10.0.x
+
+      - name: Package
+        shell: bash
+        run: |
+          build/gui-macos.sh "${{ matrix.rid }}" dist
+          echo "ZIP=$(ls dist/*.zip)" >> "$GITHUB_ENV"
+          echo "### ${{ matrix.rid }}: \`$(basename dist/*.zip)\` ($(du -h dist/*.zip | cut -f1))" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the build
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ env.ZIP }}
+          archive: false
+          if-no-files-found: error
+
+  gui-macos-smoke:
+    # The build on a Mac with Apple silicon: the bundle is valid and signed, and the program starts and keeps running with a file to open.
+    needs: gui-macos
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: ParquetNeo.Gui-*-osx-arm64.zip
+          path: download
+          skip-decompress: true
+
+      - name: Unzip
+        run: |
+          ditto -x -k "$(find download -name '*.zip' | head -1)" app
+          app="$(find app -name ParquetNeo.app -maxdepth 2 | head -1)"
+          echo "APP=$PWD/$app" >> "$GITHUB_ENV"
+
+      - name: Check the bundle
+        run: |
+          plutil -lint "$APP/Contents/Info.plist"
+          test -f "$APP/Contents/Resources/app.icns"
+          test -x "$APP/Contents/MacOS/ParquetNeo.Gui"
+          codesign --verify --deep "$APP"
+          codesign -dv "$APP" 2>&1 | head -5
+
+      - name: Write a file to open
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet pyarrow
+          "$RUNNER_TEMP/venv/bin/python" build/gui-sample.py "$RUNNER_TEMP/sample.parquet" 20000
+
+      - name: Start it with the file, and look at it
+        run: |
+          "$APP/Contents/MacOS/ParquetNeo.Gui" "$RUNNER_TEMP/sample.parquet" > "$RUNNER_TEMP/viewer.log" 2>&1 &
+          pid=$!
+          sleep 15
+          kill -0 "$pid" || { cat "$RUNNER_TEMP/viewer.log"; echo "The viewer exited."; exit 1; }
+          screencapture -x "$RUNNER_TEMP/viewer-on-macos.png" || true
+          kill "$pid"
+
+      - name: Upload the picture
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ runner.temp }}/viewer-on-macos.png
+          archive: false
+          if-no-files-found: warn

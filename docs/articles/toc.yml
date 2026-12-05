@@ -24,3 +24,5 @@
   href: low-level.md
 - name: ADO.NET
   href: ado-net.md
+- name: Desktop viewer
+  href: gui.md
