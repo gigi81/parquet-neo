@@ -8,7 +8,7 @@ reads rows only when you scroll to them.
 
 ![The window](gui-window.png)
 
-It is an application and not a package: it is in `src/ParquetNeo.Gui` and is not published to NuGet. Its icon (staggered tiles, like the columns and row groups of a file, or a parquet floor) is drawn in `src/ParquetNeo.Gui/Assets/app.svg`; `app.ico` is the one of the Windows executable (the explorer, the task bar) and `app.png` the one of the window.
+It is an application and not a package: it is in `src/ParquetNeo.Gui` and is not published to NuGet. Its icon (staggered tiles, like the columns and row groups of a file, or a parquet floor) is drawn in `src/ParquetNeo.Gui/Assets/app.svg`; `app.ico` is the one of the Windows executable (the explorer, the task bar) and `app.png` the one of the window. On macOS the Dock and the application switcher show `app-dock.png` (the same, with the margin that macOS icons have), which the application sets itself when it starts, so that it shows even when it is run from the build folder or with `dotnet`. A bundle (`ParquetNeo.app`) takes `app.icns` as the `CFBundleIconFile` of its `Info.plist`.
 
 ## Running it
 

@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
+using ParquetNeo.Gui.Platform;
 
 namespace ParquetNeo.Gui;
 
@@ -15,6 +16,7 @@ public sealed class App : Application
             desktop.MainWindow = new MainWindow();
         }
 
+        MacDockIcon.Apply();
         base.OnFrameworkInitializationCompleted();
     }
 }

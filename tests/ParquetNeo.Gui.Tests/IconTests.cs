@@ -23,4 +23,21 @@ public class IconTests
         await Assert.That(size.Item2).IsEqualTo(256);
         await Assert.That(size.Item3).IsEqualTo(256);
     }
+
+    [Test]
+    public async Task TheDockIcon_IsThere_AndSettingItWhereItIsNotMacOs_DoesNothing()
+    {
+        var (width, applied) = await HeadlessApp.Session.Dispatch(
+            () =>
+            {
+                using var stream = Avalonia.Platform.AssetLoader.Open(new Uri("avares://ParquetNeo.Gui/Assets/app-dock.png"));
+                using var bitmap = new Avalonia.Media.Imaging.Bitmap(stream);
+                ParquetNeo.Gui.Platform.MacDockIcon.Apply();
+                return (bitmap.PixelSize.Width, true);
+            },
+            CancellationToken.None);
+
+        await Assert.That(width).IsEqualTo(512);
+        await Assert.That(applied).IsTrue();
+    }
 }

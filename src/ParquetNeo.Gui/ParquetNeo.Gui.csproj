@@ -36,6 +36,8 @@
   <ItemGroup>
     <!-- The icon of the window, on every platform. -->
     <AvaloniaResource Include="Assets\app.png" />
+    <!-- The icon that macOS shows in the Dock (the same, with the margin that macOS icons have); app.icns is for a bundle (see the docs). -->
+    <AvaloniaResource Include="Assets\app-dock.png" />
   </ItemGroup>
 
   <ItemGroup>

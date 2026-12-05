@@ -8,6 +8,8 @@ ignore:
   # The windows of the desktop viewer: what is drawn is looked at in the tests of the viewer, not measured. Its data layer is measured.
   - "src/ParquetNeo.Gui/Controls/**/*"
   - "src/ParquetNeo.Gui/MainWindow.axaml.cs"
+  # Calls into macOS (the icon of the Dock), which the tests, on Linux, cannot reach.
+  - "src/ParquetNeo.Gui/Platform/**/*"
   - "src/ParquetNeo.Gui/App.axaml.cs"
   - "src/ParquetNeo.Gui/Program.cs"
   - "tests/**/*"
