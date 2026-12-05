@@ -1,18 +1,7 @@
 using System.Diagnostics;
 using ParquetNeo.Gui.Data;
-using ParquetNeo.DataModel;
-using ParquetNeo.Serialization;
 
 namespace ParquetNeo.Gui.Tests;
-
-/// <summary>A row with a decimal that is stored as bytes (too many digits for a long), negative or not, or null.</summary>
-public sealed class Money
-{
-    public int Id { get; set; }
-
-    [ParquetDecimal(28, 4)]
-    public decimal? Amount { get; set; }
-}
 
 /// <summary>Putting the rows in order by a column, ascending or descending, with a filter or without.</summary>
 public class SortTests
