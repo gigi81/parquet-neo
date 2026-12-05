@@ -56,5 +56,34 @@ public class LargeFileTests
         await Assert.That(named.Text).IsEqualTo("name-1234567");
         await Assert.That(opened.ElapsedMilliseconds).IsLessThan(1000);
         await Assert.That(document.CacheBytes).IsLessThan(fileSize / 2);
+
+        // A filter on the last rows reads one row group of eight: the statistics of the others say that none of their rows holds it.
+        var skipping = Stopwatch.StartNew();
+        await Scan(document, new FilterCondition(document.Columns[id], FilterOperator.GreaterThanOrEqual, "1999990"));
+        skipping.Stop();
+        await Assert.That(document.RowCount).IsEqualTo(10);
+        await Assert.That(document.Progress.GroupsSkipped).IsEqualTo(7);
+
+        // A filter on text has to read every row, and keeps only the places of the rows that hold it.
+        var scanning = Stopwatch.StartNew();
+        await Scan(document, new FilterCondition(document.Columns[name], FilterOperator.Contains, "NAME-12345"));
+        scanning.Stop();
+        long expected = Enumerable.Range(0, Rows).Count(i => i % 7 != 0 && $"name-{i}".Contains("name-12345", StringComparison.Ordinal));
+        Console.WriteLine($"a filter on the last rows {skipping.ElapsedMilliseconds} ms; a filter on text, with {document.RowCount:N0} rows of {Rows:N0} holding it, {scanning.ElapsedMilliseconds} ms; cache {document.CacheBytes / 1024.0 / 1024.0:0.0} MB");
+        await Assert.That(document.RowCount).IsEqualTo(expected);
+        await Assert.That(document.FileRow(0)).IsEqualTo(12345);
+        await Assert.That(document.CacheBytes).IsLessThan(fileSize / 2);
+    }
+
+    private static async Task Scan(ParquetDocument document, FilterCondition condition)
+    {
+        document.SetFilter(new RowFilter([condition]));
+        for (int attempt = 0; attempt < 6000 && document.Progress.Active; attempt++)
+        {
+            await Task.Delay(5);
+        }
+
+        await Assert.That(document.Progress.Active).IsFalse();
+        await Assert.That(document.Progress.Error).IsNull();
     }
 }

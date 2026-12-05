@@ -126,3 +126,20 @@ public sealed class Encoded
 
     public double Value { get; set; }
 }
+
+/// <summary>A row with a decimal that is stored as bytes (too many digits for a long), negative or not, or null.</summary>
+public sealed class Money
+{
+    public int Id { get; set; }
+
+    [ParquetDecimal(28, 4)]
+    public decimal? Amount { get; set; }
+}
+
+/// <summary>A row with a half precision float, which is stored as two bytes.</summary>
+public sealed class Halves
+{
+    public int Id { get; set; }
+
+    public Half Value { get; set; }
+}

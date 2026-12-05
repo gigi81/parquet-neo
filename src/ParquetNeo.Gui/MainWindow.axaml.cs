@@ -22,15 +22,31 @@ public sealed partial class MainWindow : Window
     ];
 
     private readonly ParquetGridView _grid = new();
+    private readonly FilterPanel _filters = new();
     private readonly DispatcherTimer _status = new() { Interval = TimeSpan.FromMilliseconds(250) };
     private ParquetDocument? _document;
     private long _cacheBytes = ParquetDocument.DefaultCacheBytes;
+    private string _appliedFilter = string.Empty;
 
     public MainWindow()
     {
         InitializeComponent();
         GridHost.Content = _grid;
+        FilterHost.Content = _filters;
         _grid.Canvas.SelectionChanged += ShowSelection;
+        _grid.Canvas.FilterRequested += condition =>
+        {
+            FilterButton.IsChecked = true;
+            _filters.Add(condition);
+        };
+        _grid.Canvas.SortRequested += sort =>
+        {
+            _document?.SetSort(sort);
+            _grid.Canvas.ResetRows();
+            ShowStatus();
+        };
+        _filters.Changed += ApplyFilters;
+        FilterButton.IsCheckedChanged += (_, _) => FilterHost.IsVisible = FilterButton.IsChecked == true;
 
         foreach (var (label, _) in CacheSizes)
         {
@@ -61,6 +77,11 @@ public sealed partial class MainWindow : Window
                 _ = ChooseFileAsync();
                 e.Handled = true;
             }
+            else if (e.Key == Key.F && (e.KeyModifiers & KeyModifiers.Control) != 0 && FilterButton.IsEnabled)
+            {
+                FilterButton.IsChecked = FilterButton.IsChecked != true;
+                e.Handled = true;
+            }
         };
 
         AddHandler(DragDrop.DragOverEvent, (_, e) => e.DragEffects = DragDropEffects.Copy);
@@ -88,6 +109,9 @@ public sealed partial class MainWindow : Window
     /// <summary>The grid that shows the file.</summary>
     internal ParquetGridView GridView => _grid;
 
+    /// <summary>The panel where the rows are filtered.</summary>
+    internal FilterPanel Filters => _filters;
+
     /// <summary>The file that is open, or <c>null</c>.</summary>
     internal ParquetDocument? Document => _document;
 
@@ -102,11 +126,14 @@ public sealed partial class MainWindow : Window
             _document = document;
             _grid.Document = document;
             old?.Dispose();
+            _filters.SetDocument(document);
+            _appliedFilter = _filters.Signature;
+            UpdateFilterButton();
             EmptyState.IsVisible = false;
             InfoButton.IsEnabled = true;
+            FilterButton.IsEnabled = true;
             PathText.Text = path;
             Title = $"{Path.GetFileName(path)} - ParquetNeo";
-            SummaryText.Text = $"{Humanize.Count(document.RowCount)} rows · {Humanize.Count(document.Columns.Count)} columns · {document.RowGroupCount} row groups · {Humanize.Bytes(document.FileSize)}";
             _grid.Canvas.Focus();
             ShowStatus();
         }
@@ -140,11 +167,36 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    /// <summary>Shows the rows that the filters of the panel let through; nothing is done when they are still the same ones.</summary>
+    private void ApplyFilters()
+    {
+        if (_document is not { } document)
+        {
+            return;
+        }
+
+        UpdateFilterButton();
+        _grid.Canvas.FilteredColumns = _filters.ActiveColumns;
+        string signature = _filters.Signature;
+        if (signature == _appliedFilter)
+        {
+            return;
+        }
+
+        _appliedFilter = signature;
+        document.SetFilter(_filters.ActiveCount == 0 ? null : _filters.GetFilter());
+        _grid.Canvas.ResetRows();
+        ShowStatus();
+    }
+
+    private void UpdateFilterButton() => FilterButton.Content = _filters.ActiveCount > 0 ? $"Filters ({_filters.ActiveCount})" : "Filters";
+
     private void GoToKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Enter && long.TryParse(GoToBox.Text?.Replace(",", string.Empty, StringComparison.Ordinal).Trim(), out long row))
+        if (e.Key == Key.Enter && _document is { } document && long.TryParse(GoToBox.Text?.Replace(",", string.Empty, StringComparison.Ordinal).Trim(), out long row))
         {
-            _grid.Canvas.GoToRow(row - 1);
+            // The numbers of the rows are the places of the rows in the file, filtered or not.
+            _grid.Canvas.GoToRow(document.RowOfFileRow(row - 1));
             _grid.Canvas.Focus();
             e.Handled = true;
         }
@@ -181,7 +233,7 @@ public sealed partial class MainWindow : Window
         long row = _grid.Canvas.SelectedRow;
         var column = document.Columns[_grid.Canvas.SelectedColumn];
         string value = document.FullText(row, column.Index) ?? (document.Cell(row, column.Index).State == CellState.Loading ? "…" : "null");
-        SelectionText.Text = $"row {Humanize.Count(row + 1)} · {column.Name} · {(value.Length > 300 ? value[..300] + "…" : value)}";
+        SelectionText.Text = $"row {Humanize.Count(document.FileRow(row) + 1)} · {column.Name} · {(value.Length > 300 ? value[..300] + "…" : value)}";
     }
 
     private void ShowStatus()
@@ -193,12 +245,38 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        string rows = document.IsFiltered ? $"{Humanize.Count(document.RowCount)} of {Humanize.Count(document.TotalRows)} rows" : $"{Humanize.Count(document.TotalRows)} rows";
+        SummaryText.Text = $"{rows} · {Humanize.Count(document.Columns.Count)} columns · {document.RowGroupCount} row groups · {Humanize.Bytes(document.FileSize)}{SortText(document)}";
+        _filters.ShowProgress(document);
         int loading = document.Loading;
         LoadText.Text = $"{(loading > 0 ? $"reading {loading} · " : string.Empty)}memory {Humanize.Bytes(document.CacheBytes)}";
         if (_grid.Canvas.SelectedRow >= 0)
         {
             ShowSelection();
         }
+    }
+
+    /// <summary>What is said of the order of the rows: by which column, or how far the reading of it is, or why it is not.</summary>
+    internal static string SortText(ParquetDocument document)
+    {
+        if (document.Sort is not { } sort)
+        {
+            return string.Empty;
+        }
+
+        string column = document.Columns[sort.Column].Name;
+        var progress = document.SortProgress;
+        if (progress.Error is { } error)
+        {
+            return $" · not sorted by {column}: {error}";
+        }
+
+        if (progress.Active)
+        {
+            return progress.Groups > 0 ? $" · sorting by {column}: {progress.Phase} {progress.GroupsDone} of {progress.Groups}" : $" · sorting by {column}: {progress.Phase}";
+        }
+
+        return $" · sorted by {column} {(sort.Descending ? "▼" : "▲")}";
     }
 
     private async Task ShowInfoAsync()
@@ -212,7 +290,7 @@ public sealed partial class MainWindow : Window
         {
             $"File: {document.Path}",
             $"Size: {Humanize.Bytes(document.FileSize)}",
-            $"Rows: {Humanize.Count(document.RowCount)}   Row groups: {document.RowGroupCount}   Columns: {document.Columns.Count}",
+            $"Rows: {Humanize.Count(document.TotalRows)}   Row groups: {document.RowGroupCount}   Columns: {document.Columns.Count}",
             $"Created by: {document.CreatedBy ?? "unknown"}   Format version: {document.FormatVersion}",
         };
         lines.AddRange(document.GetKeyValueMetadata().Select(pair => $"{pair.Key}: {(pair.Value is { Length: > 400 } value ? value[..400] + "…" : pair.Value)}"));

@@ -1,12 +1,14 @@
 # ParquetNeo.Gui: a desktop viewer
 
+![The icon of the application](gui-icon.png)
+
 `ParquetNeo.Gui` is a Parquet viewer for Windows, macOS and Linux, built with [Avalonia](https://avaloniaui.net/) on `ParquetNeo` and the Snappy, LZ4 and Zstandard codec packages. It is
 made to open files that are too big to look at any other way: it opens at once, shows what the file says about each column at the top, and
 reads rows only when you scroll to them.
 
 ![The window](gui-window.png)
 
-It is an application and not a package: it is in `src/ParquetNeo.Gui` and is not published to NuGet.
+It is an application and not a package: it is in `src/ParquetNeo.Gui` and is not published to NuGet. Its icon (staggered tiles, like the columns and row groups of a file, or a parquet floor) is drawn in `src/ParquetNeo.Gui/Assets/app.svg`; `app.ico` is the one of the Windows executable (the explorer, the task bar) and `app.png` the one of the window. On macOS the Dock and the application switcher show `app-dock.png` (the same, with the margin that macOS icons have), which the application sets itself when it starts, so that it shows even when it is run from the build folder or with `dotnet`. A bundle (`ParquetNeo.app`) takes `app.icns` as the `CFBundleIconFile` of its `Info.plist`.
 
 ## Running it
 
@@ -45,11 +47,65 @@ dotnet publish src/ParquetNeo.Gui -c Release -r linux-x64 --self-contained false
 - **Nested data.** Every leaf column of the schema is a column: the fields of a struct are `address.city`, the elements of a list are
   `tags[]` with the values of a row between brackets, and the keys and values of a map are `prices{}.key` and `prices{}.value`.
 
+## Filtering the rows
+
+![The window with three filters: two of them applied, one with a value that is not a number](gui-filters.png)
+
+**Filters** (toolbar, or Ctrl+F) opens a panel at the side of the grid. A condition is a column, what is asked of it, and a value; the panel
+has as many as you like, and a row has to hold **all** of them or **any** one (the choice is at the top). The value is read as the column
+stores values: `2024-01-31` or `2024-01-31 13:45:00` for dates and timestamps, `13:45:00` for times, `206.25` for exact decimals (compared
+exactly, not as floating point numbers), a UUID for UUIDs, `0xDEADBEEF` for bytes. A value that is not valid says so under the condition, and
+that condition is left out until it is.
+
+| Column | What can be asked |
+|---|---|
+| numbers, dates, times, timestamps, decimals | `=` `≠` `<` `≤` `>` `≥` |
+| text | the same, and *contains*, *does not contain*, *starts with*, *ends with* (the case of letters does not count unless *Match case* is checked) |
+| bytes | `=` `≠` and the ones of text, on the bytes |
+| UUID, boolean | `=` `≠` |
+| any | *is null*, *is not null* |
+
+- A right click on a header offers to filter by its column; on a cell, to show the rows that have the same value as it, or another one, or one
+  at least as large or at most as large as it (or, on a null, the rows that are null or are not).
+- *≠* and *does not contain* are the opposite of *=* and *contains*, so a null holds them. For a column that is a list (`tags[]`), a row holds a
+  condition when any value of its list does, and *is null* is about the list.
+- The rows are shown as the scan finds them, so the first ones are there at once. The numbers at the left of the rows stay the numbers of the
+  rows **in the file**, and *Go to row* takes such a number (the next row that is shown, if that one is not). The status bar says
+  *857 of 5,000 rows*, and the panel how far the scan is.
+- **Row groups are skipped by their statistics.** A row group whose minimum and maximum for the column say that no row of it can hold the
+  condition is not read at all (the panel counts them): a filter on the last rows of a file of 2 million rows takes about 20 ms. The others
+  are read a column chunk at a time, up to four at once, and thrown away as soon as they are scanned (the cache is not filled with them);
+  what is kept is the position of each row that holds the filter, nothing for a row group of which every row does. A text filter on every
+  row of that file takes about 250 ms.
+
+## Sorting the rows
+
+![The window with its rows in order by a text column, descending: the header has a mark](gui-sorting.png)
+
+**Click a header** to put the rows in order by that column: the first click is ascending (▲), the second descending (▼), the third puts the
+rows back in the order of the file, and a click on another column starts again at ascending. The right click on a header or a cell offers the
+same (*Sort … ascending*, *Sort … descending*, *Clear the sort*). The status bar says *sorted by Name ▼*, or how far the reading of the column is.
+
+- The rows that have no value (null, or NaN) are **last**, whichever way the order goes, and rows with the same value stay in the order of the file.
+- Numbers, dates, times, timestamps, booleans, exact decimals and unsigned integers are ordered as what they are; text, bytes and UUIDs are ordered
+  by their bytes, so with text capital letters come before small ones (*Zebra* before *apple*) and accents after the letters. A column that is a
+  list (`tags[]`) cannot be ordered by.
+- It works with the filters: the rows that a filter lets through are the ones in order, and when the filter changes the order is made again (it
+  waits for the scan of the filter to finish).
+- The numbers at the left of the rows stay the numbers of the rows **in the file**, so you can see where a row was.
+- **What it costs.** The whole column is read once (up to four row groups at a time, without filling the cache) and what is kept is the order,
+  4 bytes per row, plus the column while it is put in order. A file of a million rows is ordered by a number in about 260 ms and by text in about
+  450 ms. After that, the grid reads the cells of the rows that are on the screen, which are in as many row groups as the order scatters them
+  into, so the first screen after ordering a very large file by a column with no order in the file can take a moment.
+
 | Keys and mouse | |
 |---|---|
 | Arrow keys, Page Up/Down, Home/End, Ctrl+Home/End | move the selected cell |
 | Ctrl+C | copy the whole text of the selected cell |
 | Ctrl+O | open a file |
+| Ctrl+F | open or close the filters |
+| Right click | filter by the column, or by the value of the cell; sort by the column |
+| Click on a header | order the rows by the column: ascending, descending, as in the file |
 | Mouse wheel, Shift + wheel | scroll the rows, the columns |
 | Drag the border of a header | resize a column |
 | Go to row… (toolbar) | scroll to a row |
@@ -72,7 +128,10 @@ text about 60 ms, and what is kept in memory is a few megabytes. (`LargeFileTest
 ## Limits
 
 - It reads files from the disk; there is no reading from S3 or Azure yet, although the libraries it is built on have it.
-- It does not sort, filter or edit: the rows are shown in the order of the file. To find a row, go to it by number.
+- It does not edit. Sorting is by one column at a time, the text is ordered by its bytes (not by language), and the order is kept in memory, 4 bytes
+  per row, and the column that is ordered by is read whole to make it: a file of a billion rows takes gigabytes and a long time.
+- A filter keeps the position of each row that holds it, 4 bytes each: a filter that lets through most of a file of a billion rows takes gigabytes.
+- Filters are about one column at a time: there is no *between* (use two conditions), no list of values, and no condition that compares two columns.
 - A list that is inside another list is shown flattened, as one list of all its values.
 - A row group that has more than about a billion values in one column is not shown (the cell says why).
 - The Native AOT and trimmed publish of the application have not been tried.
