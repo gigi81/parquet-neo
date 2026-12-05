@@ -3,6 +3,14 @@
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
     <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
   </PropertyGroup>
+  <!--
+    The versions below are the ones that the libraries are built with: what a package asks of the program that uses it, so they are not raised
+    without a reason. The desktop viewer (src/ParquetNeo.Gui, and its tests) is an application, which nobody depends on: it takes the latest
+    of everything, with VersionOverride on its own references (Avalonia, the codecs, the test framework), whatever is said here.
+  -->
+  <PropertyGroup>
+    <GuiAvaloniaVersion>12.2.1</GuiAvaloniaVersion>
+  </PropertyGroup>
   <ItemGroup>
     <PackageVersion Include="TUnit" Version="1.78.0" />
     <PackageVersion Include="BenchmarkDotNet" Version="0.15.8" />
@@ -21,14 +29,7 @@
     <PackageVersion Include="OpenTelemetry" Version="1.20.1" />
     <PackageVersion Include="OpenTelemetry.Api.ProviderBuilderExtensions" Version="1.20.1" />
     <PackageVersion Include="OpenTelemetry.Exporter.InMemory" Version="1.20.1" />
-    <PackageVersion Include="Avalonia" Version="12.1.6" />
-    <PackageVersion Include="Avalonia.Desktop" Version="12.1.6" />
-    <PackageVersion Include="Avalonia.Themes.Fluent" Version="12.1.6" />
-    <PackageVersion Include="Avalonia.Fonts.Inter" Version="12.1.6" />
-    <PackageVersion Include="Avalonia.BuildServices" Version="11.3.2" />
-    <PackageVersion Include="Avalonia.Headless" Version="12.1.6" />
-    <PackageVersion Include="Avalonia.Skia" Version="12.1.6" />
     <PackageVersion Include="MinVer" Version="8.0.0" />
-    <PackageVersion Include="SonarAnalyzer.CSharp" Version="10.34.0.3385" />
+    <PackageVersion Include="SonarAnalyzer.CSharp" Version="10.38.0.16364" />
   </ItemGroup>
 </Project>
