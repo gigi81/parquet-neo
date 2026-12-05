@@ -135,3 +135,11 @@ public sealed class Money
     [ParquetDecimal(28, 4)]
     public decimal? Amount { get; set; }
 }
+
+/// <summary>A row with a half precision float, which is stored as two bytes.</summary>
+public sealed class Halves
+{
+    public int Id { get; set; }
+
+    public Half Value { get; set; }
+}

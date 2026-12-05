@@ -22,15 +22,21 @@ internal static class MacDockIcon
 
         try
         {
-            using var stream = AssetLoader.Open(new Uri($"avares://{typeof(MacDockIcon).Assembly.GetName().Name}/Assets/app-dock.png"));
-            using var copy = new MemoryStream();
-            stream.CopyTo(copy);
-            SetIcon(copy.ToArray());
+            SetIcon(Load());
         }
         catch (Exception exception) when (exception is DllNotFoundException or EntryPointNotFoundException or IOException or InvalidOperationException)
         {
             // The icon is a nicety: the application works with the one of the executable.
         }
+    }
+
+    /// <summary>The PNG of the icon, from the resources of the application.</summary>
+    internal static byte[] Load()
+    {
+        using var stream = AssetLoader.Open(new Uri($"avares://{typeof(MacDockIcon).Assembly.GetName().Name}/Assets/app-dock.png"));
+        using var copy = new MemoryStream();
+        stream.CopyTo(copy);
+        return copy.ToArray();
     }
 
     private static void SetIcon(byte[] png)

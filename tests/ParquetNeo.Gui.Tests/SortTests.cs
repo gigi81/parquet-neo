@@ -292,6 +292,65 @@ public class SortTests
     }
 
     [Test]
+    public async Task AHalfFloat_IsOrderedByItsValue()
+    {
+        using var folder = new TempFolder();
+        Half Value(int i) => (Half)(((i * 37) % 101) - 50.5f);
+        using var document = ParquetDocument.Open(folder.Write("halves.parquet", Enumerable.Range(0, 250).Select(i => new Halves { Id = i, Value = Value(i) }), 100));
+
+        var ascending = await Sorted(document, "Value");
+        var descending = await Sorted(document, "Value", true);
+
+        var all = Enumerable.Range(0, 250);
+        await Assert.That(ascending).IsEquivalentTo(all.OrderBy(i => (float)Value(i)).ThenBy(i => i).Select(i => (long)i).ToArray());
+        await Assert.That(descending).IsEquivalentTo(all.OrderByDescending(i => (float)Value(i)).ThenBy(i => i).Select(i => (long)i).ToArray());
+    }
+
+    [Test]
+    public async Task AnOrderThatIsAskedForAgain_ReplacesTheOneThatWasGoing()
+    {
+        using var folder = new TempFolder();
+        using var document = ParquetDocument.Open(folder.Write("large.parquet", Enumerable.Range(0, 400_000).Select(TempFolder.Make), 50_000));
+
+        document.SetSort(new SortSpec(ColumnOf(document, "Score"), true));
+        document.SetSort(new SortSpec(ColumnOf(document, "Name"), false));
+        document.SetSort(new SortSpec(ColumnOf(document, "Id"), true));
+        await Settle(document);
+
+        await Assert.That(document.Sort).IsEqualTo(new SortSpec(ColumnOf(document, "Id"), true));
+        await Assert.That(document.FileRow(0)).IsEqualTo(399_999);
+        await Assert.That(document.FileRow(399_999)).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task WhenTheFilterCannotBeScanned_TheOrderKeepsWaiting_AndAClosedDocumentIsNotOrdered()
+    {
+        using var folder = new TempFolder();
+        string path = folder.Write("damaged.parquet", Enumerable.Range(0, 200).Select(TempFolder.Make), 100);
+        var bytes = File.ReadAllBytes(path);
+        Array.Fill(bytes, (byte)0xFF, 4, 48);
+        File.WriteAllBytes(path, bytes);
+        var document = ParquetDocument.Open(path);
+        var id = document.Columns.First(c => c.Name == "Id");
+
+        document.SetFilter(new RowFilter([new FilterCondition(id, FilterOperator.GreaterThanOrEqual, "0")]));
+        for (int attempt = 0; attempt < 1000 && document.Progress.Error is null; attempt++)
+        {
+            await Task.Delay(10);
+        }
+
+        document.SetSort(new SortSpec(ColumnOf(document, "Id"), false));
+        var waiting = document.SortProgress;
+        string? error = document.Progress.Error;
+        document.Dispose();
+        document.SetSort(new SortSpec(ColumnOf(document, "Id"), true));
+
+        await Assert.That(waiting.Active).IsTrue();
+        await Assert.That(waiting.Phase).IsEqualTo("waiting for the filter");
+        await Assert.That(error).IsNotNull();
+    }
+
+    [Test]
     public async Task TheSorter_KeepsEqualKeysInTheirOrder_AndPutsNanAndNullsLast()
     {
         bool[] none = new bool[6];

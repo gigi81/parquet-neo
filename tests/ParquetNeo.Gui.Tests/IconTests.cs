@@ -33,7 +33,8 @@ public class IconTests
                 using var stream = Avalonia.Platform.AssetLoader.Open(new Uri("avares://ParquetNeo.Gui/Assets/app-dock.png"));
                 using var bitmap = new Avalonia.Media.Imaging.Bitmap(stream);
                 ParquetNeo.Gui.Platform.MacDockIcon.Apply();
-                return (bitmap.PixelSize.Width, true);
+                using var loaded = new Avalonia.Media.Imaging.Bitmap(new MemoryStream(ParquetNeo.Gui.Platform.MacDockIcon.Load()));
+                return (bitmap.PixelSize.Width, loaded.PixelSize.Width == bitmap.PixelSize.Width);
             },
             CancellationToken.None);
 
