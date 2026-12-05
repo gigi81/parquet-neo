@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=ParquetNeo
+GenericName=Parquet viewer
+Comment=Open Parquet files at once and read their rows as you scroll
+Exec=@EXEC@ %f
+Icon=parquetneo
+Terminal=false
+Categories=Utility;
+MimeType=application/vnd.apache.parquet;
+StartupWMClass=ParquetNeo.Gui
+Keywords=parquet;data;viewer;

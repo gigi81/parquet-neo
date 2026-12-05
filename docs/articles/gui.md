@@ -29,6 +29,26 @@ The build is not signed, so Windows SmartScreen may warn ("More info", "Run anyw
 starts the build, opens a file written for the purpose, checks that its window shows the file and answers, and keeps a picture of the screen (`viewer-on-windows.png`)
 in the same run.
 
+### Linux and macOS builds to download
+
+The same run of CI builds the viewer for Linux and for macOS, each for Intel/AMD and for ARM processors, and keeps them as downloads (*Artifacts* of the run). Like the Windows build they are
+self-contained (.NET is in them) and are about 40 to 55 MB; a job on Linux and one on macOS start the build, open a file written for the purpose, and keep a picture of the screen.
+
+| System | Download | Install |
+|---|---|---|
+| Debian, Ubuntu, Mint… | `parquetneo_<version>_amd64.deb` (`arm64`) | `sudo apt install ./parquetneo_<version>_amd64.deb`; remove with `sudo apt remove parquetneo` |
+| Any Linux | `ParquetNeo.Gui-<version>-linux-x64.tar.gz` (`linux-arm64`) | unpack it and run `./install.sh` (for you only, in `~/.local`, no administrator rights; `./install.sh --remove` removes it) |
+| macOS | `ParquetNeo.Gui-<version>-osx-arm64.zip` (Apple silicon) or `osx-x64` (Intel) | open the zip and drag `ParquetNeo.app` to Applications |
+
+- **Linux.** Both ways put **ParquetNeo** in the menu of applications with its icon, and make it the program that opens `.parquet` files (`parquetneo path/to/file.parquet` from a terminal).
+  The task bar and the switcher find the icon of a window from that menu entry (`StartupWMClass=ParquetNeo.Gui`), so install it rather than only unpack it. It needs a desktop with X11
+  or Wayland (through XWayland) and the libraries that desktops have (fontconfig, libX11, ICU).
+- **macOS.** `ParquetNeo.app` is a bundle with its icon (`app.icns`, so the Dock and the application switcher show it) and is signed *ad hoc* (without a certificate), which the Macs with Apple
+  silicon ask for. It is **not signed with a developer certificate and not notarized**, so a copy that is downloaded from the internet is refused the first time: right click it, choose *Open*,
+  and *Open* again (or `xattr -dr com.apple.quarantine ParquetNeo.app`). Opening a file by dropping it on the Dock icon, or with *Open With*, is not supported yet: use *Open…* in the window,
+  drop the file on the window, or give the path on the command line.
+- The scripts that make these are in `build/` (`gui-linux.sh <rid> <folder>`, `gui-macos.sh <rid> <folder>`), so a package can be made on one's own machine (`gui-linux.sh` needs `dpkg-deb`).
+
 To make a program to hand to someone, publish it for a platform (a portable publish carries the native libraries of every platform, and is large):
 
 ```bash
