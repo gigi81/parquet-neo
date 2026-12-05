@@ -1,12 +1,14 @@
 # ParquetNeo.Gui: a desktop viewer
 
+![The icon of the application](gui-icon.png)
+
 `ParquetNeo.Gui` is a Parquet viewer for Windows, macOS and Linux, built with [Avalonia](https://avaloniaui.net/) on `ParquetNeo` and the Snappy, LZ4 and Zstandard codec packages. It is
 made to open files that are too big to look at any other way: it opens at once, shows what the file says about each column at the top, and
 reads rows only when you scroll to them.
 
 ![The window](gui-window.png)
 
-It is an application and not a package: it is in `src/ParquetNeo.Gui` and is not published to NuGet.
+It is an application and not a package: it is in `src/ParquetNeo.Gui` and is not published to NuGet. Its icon (staggered tiles, like the columns and row groups of a file, or a parquet floor) is drawn in `src/ParquetNeo.Gui/Assets/app.svg`; `app.ico` is the one of the Windows executable (the explorer, the task bar) and `app.png` the one of the window.
 
 ## Running it
 
