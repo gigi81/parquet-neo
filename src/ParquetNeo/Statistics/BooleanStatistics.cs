@@ -1,7 +1,6 @@
-namespace ParquetNeo.Statistics;
+using MetadataStatistics = ParquetNeo.Metadata.Statistics;
 
-// A namespace called Statistics would otherwise hide the Statistics type of the metadata.
-using Statistics = Metadata.Statistics;
+namespace ParquetNeo.Statistics;
 
 /// <summary>Statistics of BOOLEAN values, ordered false before true and stored as one byte.</summary>
 internal sealed class BooleanStatistics : StatisticsCollector, IStatisticsSink<bool>
@@ -15,9 +14,9 @@ internal sealed class BooleanStatistics : StatisticsCollector, IStatisticsSink<b
         _anyFalse |= values.Contains(false);
     }
 
-    public override Statistics Build(long nullCount)
+    public override MetadataStatistics Build(long nullCount)
     {
-        var statistics = new Statistics { NullCount = nullCount };
+        var statistics = new MetadataStatistics { NullCount = nullCount };
         if (_anyFalse || _anyTrue)
         {
             statistics.MinValue = [(byte)(_anyFalse ? 0 : 1)];

@@ -21,11 +21,15 @@
 
   <ItemGroup>
     <!-- Avalonia sends the name of the project, its target framework and its version to its servers at every build; nothing here does that. -->
-    <PackageReference Include="Avalonia.BuildServices" ExcludeAssets="all" PrivateAssets="all" />
-    <PackageReference Include="Avalonia" />
-    <PackageReference Include="Avalonia.Desktop" />
-    <PackageReference Include="Avalonia.Themes.Fluent" />
-    <PackageReference Include="Avalonia.Fonts.Inter" />
+    <PackageReference Include="Avalonia.BuildServices" VersionOverride="12.0.0" ExcludeAssets="all" PrivateAssets="all" />
+    <PackageReference Include="Avalonia" VersionOverride="$(GuiAvaloniaVersion)" />
+    <PackageReference Include="Avalonia.Desktop" VersionOverride="$(GuiAvaloniaVersion)" />
+    <PackageReference Include="Avalonia.Themes.Fluent" VersionOverride="$(GuiAvaloniaVersion)" />
+    <PackageReference Include="Avalonia.Fonts.Inter" VersionOverride="$(GuiAvaloniaVersion)" />
+    <!-- The codecs come through the three projects below, with the versions of the libraries: the viewer asks for the latest of them itself. -->
+    <PackageReference Include="Snappier" VersionOverride="1.3.3" />
+    <PackageReference Include="ZstdSharp.Port" VersionOverride="0.9.1" />
+    <PackageReference Include="K4os.Compression.LZ4" VersionOverride="1.3.8" />
     <!-- Only what it uses: the reader, and the codecs to read the files of any writer. -->
     <ProjectReference Include="..\ParquetNeo\ParquetNeo.csproj" />
     <ProjectReference Include="..\ParquetNeo.Compression.Snappy\ParquetNeo.Compression.Snappy.csproj" />

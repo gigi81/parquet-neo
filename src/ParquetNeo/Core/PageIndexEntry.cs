@@ -1,7 +1,6 @@
-namespace ParquetNeo.Core;
+using MetadataStatistics = ParquetNeo.Metadata.Statistics;
 
-// A namespace called Statistics would otherwise hide the Statistics type of the metadata.
-using Statistics = Metadata.Statistics;
+namespace ParquetNeo.Core;
 
 /// <summary>What the page index records about one data page while its column chunk is written: where the page is and the bounds of its values.</summary>
 internal sealed class PageIndexEntry
@@ -21,5 +20,5 @@ internal sealed class PageIndexEntry
     public long NullCount { get; set; }
 
     /// <summary>The bounds of the values of the page; null when the column keeps no statistics.</summary>
-    public Statistics? Statistics { get; set; }
+    public MetadataStatistics? Statistics { get; set; }
 }

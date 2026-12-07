@@ -1,10 +1,8 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
+using MetadataStatistics = ParquetNeo.Metadata.Statistics;
 
 namespace ParquetNeo.Statistics;
-
-// A namespace called Statistics would otherwise hide the Statistics type of the metadata.
-using Statistics = Metadata.Statistics;
 
 /// <summary>
 /// Statistics of INT32, INT64, FLOAT or DOUBLE values.
@@ -57,9 +55,9 @@ internal sealed class ScalarStatistics<TPhysical, TOrdered> : StatisticsCollecto
         }
     }
 
-    public override Statistics Build(long nullCount)
+    public override MetadataStatistics Build(long nullCount)
     {
-        var statistics = new Statistics { NullCount = nullCount };
+        var statistics = new MetadataStatistics { NullCount = nullCount };
         if (IsFloating)
         {
             statistics.NanCount = _nanCount;

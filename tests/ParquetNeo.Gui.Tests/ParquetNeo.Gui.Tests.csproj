@@ -9,9 +9,11 @@
 
   <ItemGroup>
     <!-- See the project of the application: no build telemetry. -->
-    <PackageReference Include="Avalonia.BuildServices" ExcludeAssets="all" PrivateAssets="all" />
-    <PackageReference Include="Avalonia.Headless" />
-    <PackageReference Include="Avalonia.Skia" />
+    <PackageReference Include="Avalonia.BuildServices" VersionOverride="12.0.0" ExcludeAssets="all" PrivateAssets="all" />
+    <PackageReference Include="Avalonia.Headless" VersionOverride="$(GuiAvaloniaVersion)" />
+    <PackageReference Include="Avalonia.Skia" VersionOverride="$(GuiAvaloniaVersion)" />
+    <!-- Like the application: the latest of the test framework. -->
+    <PackageReference Update="TUnit" VersionOverride="1.90.6" />
     <ProjectReference Include="..\..\src\ParquetNeo.Gui\ParquetNeo.Gui.csproj" />
     <!-- To write the files of the tests. -->
     <ProjectReference Include="..\..\src\ParquetNeo.Serialization\ParquetNeo.Serialization.csproj" />

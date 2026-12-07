@@ -1,13 +1,11 @@
 using System.Diagnostics.CodeAnalysis;
+using MetadataStatistics = ParquetNeo.Metadata.Statistics;
 
 namespace ParquetNeo.Statistics;
 
-// A namespace called Statistics would otherwise hide the Statistics type of the metadata.
-using Statistics = Metadata.Statistics;
-
 /// <summary>
 /// Gathers the minimum, maximum and counts of the values written to one column chunk, to be stored in the chunk's
-/// <see cref="Statistics"/>. The ordering used is the one the column's logical and physical type define.
+/// <see cref="MetadataStatistics"/>. The ordering used is the one the column's logical and physical type define.
 /// </summary>
 internal abstract class StatisticsCollector
 {
@@ -28,5 +26,5 @@ internal abstract class StatisticsCollector
     }
 
     /// <param name="nullCount">The number of null rows in the chunk.</param>
-    public abstract Statistics Build(long nullCount);
+    public abstract MetadataStatistics Build(long nullCount);
 }

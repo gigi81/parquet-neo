@@ -39,7 +39,7 @@ internal sealed class DatasetSource(string path, ParquetDatasetOptions options, 
         }
 
         var keys = new List<string>();
-        await foreach (string key in Metered.ListAsync(Path, cancellationToken).Select(storageObject => storageObject.Key).Where(Matches).ConfigureAwait(false))
+        await foreach (string key in Metered.ListAsync(Path, cancellationToken).Select(storageObject => storageObject.Key).Where(Matches).WithCancellation(cancellationToken).ConfigureAwait(false))
         {
             keys.Add(key);
         }

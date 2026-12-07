@@ -1,7 +1,6 @@
-namespace ParquetNeo.Statistics;
+using MetadataStatistics = ParquetNeo.Metadata.Statistics;
 
-// A namespace called Statistics would otherwise hide the Statistics type of the metadata.
-using Statistics = Metadata.Statistics;
+namespace ParquetNeo.Statistics;
 
 /// <summary>Statistics of BYTE_ARRAY and FIXED_LEN_BYTE_ARRAY values.</summary>
 /// <remarks>
@@ -73,9 +72,9 @@ internal sealed class BinaryStatistics : StatisticsCollector
         }
     }
 
-    public override Statistics Build(long nullCount)
+    public override MetadataStatistics Build(long nullCount)
     {
-        var statistics = new Statistics { NullCount = nullCount };
+        var statistics = new MetadataStatistics { NullCount = nullCount };
         if (_hasMin)
         {
             statistics.MinValue = _min.AsSpan(0, _minLength).ToArray();
