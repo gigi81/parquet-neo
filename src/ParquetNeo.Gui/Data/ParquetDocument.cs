@@ -447,7 +447,7 @@ internal sealed partial class ParquetDocument : IDisposable
     }
 
     /// <summary>A reader for a worker, which closes it with <see cref="CloseReader"/>; none is opened once the document is disposed.</summary>
-    private ParquetFileReader OpenWorkerReader()
+    internal ParquetFileReader OpenWorkerReader()
     {
         // Counted under the same lock that Dispose takes to say that it is disposed: a reader is either counted before (and waited for) or refused.
         lock (_gate)

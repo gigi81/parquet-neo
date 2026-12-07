@@ -257,4 +257,20 @@ public class DocumentTests
 
         await Assert.That(free).IsEqualTo(12);
     }
+
+    [Test]
+    public async Task ADocumentThatIsDisposed_OpensNoReader_AndAFileThatCannotBeOpenedLeavesNoneCounted()
+    {
+        using var folder = new TempFolder();
+        string path = Sample(folder);
+        var document = ParquetDocument.Open(path);
+
+        // The file is gone: the reader of a worker cannot be opened, the cells say so, and the count of readers is as it was (Dispose does not wait for it).
+        File.Delete(path);
+        var cell = await Read(document, 5, 0);
+        document.Dispose();
+
+        await Assert.That(cell.State).IsEqualTo(CellState.Error);
+        Assert.Throws<OperationCanceledException>(() => document.OpenWorkerReader());
+    }
 }
