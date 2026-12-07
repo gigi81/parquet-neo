@@ -32,7 +32,7 @@ internal readonly record struct Cell(string? Text, CellState State);
 /// are known at once. A cell is read from the file when the grid asks for it (<see cref="Request"/>), by a few threads that each read
 /// whole columns of a row group into compact arrays; those are kept in memory under a budget, and what is on the screen is never let go.
 /// </summary>
-internal sealed partial class ParquetDocument : IDisposable
+internal sealed partial class ParquetDocument : IDisposable, IAsyncDisposable
 {
     /// <summary>The bytes of chunks kept in memory when nothing says otherwise.</summary>
     public const long DefaultCacheBytes = 256L * 1024 * 1024;
@@ -53,8 +53,9 @@ internal sealed partial class ParquetDocument : IDisposable
     private (int, int, int, int, int) _lastRequest = (-1, -1, -1, -1, 0);
     private int _workers;
     private int _readers; // the readers of the workers that are open (under _gate)
-    private readonly ManualResetEventSlim _readersClosed = new(initialState: true); // set while none is open: what Dispose waits for
+    private readonly TaskCompletionSource _closed = new(TaskCreationOptions.RunContinuationsAsynchronously); // completed when the file has been let go of
     private bool _disposed;
+    private bool _stopped; // the workers have been told to stop (under _gate): from then on the last reader to close lets go of the file
 
     private ParquetDocument(string path, ParquetFileReader file, long fileSize, long cacheBytes)
     {
@@ -401,13 +402,21 @@ internal sealed partial class ParquetDocument : IDisposable
         return null;
     }
 
-    public void Dispose()
+    /// <summary>Lets go of the file and waits until that is done, which is when the workers have closed their readers. A thread that must not wait uses <see cref="DisposeAsync"/>.</summary>
+    public void Dispose() => DisposeAsync().AsTask().Wait(CancellationToken.None);
+
+    /// <summary>
+    /// Tells the workers to stop and returns at once: the task is complete when the file has been let go of (it can then be deleted or replaced, which Windows
+    /// does not allow while it is open). Each worker has a reader of its own, with a handle on the file, and closes it soon after it has been told (the token is
+    /// checked as a chunk is read); none opens another from now on. The last reader to close lets go of the file, so no thread waits for the workers.
+    /// </summary>
+    public ValueTask DisposeAsync()
     {
         lock (_gate)
         {
             if (_disposed)
             {
-                return;
+                return new ValueTask(_closed.Task);
             }
 
             _disposed = true;
@@ -417,18 +426,38 @@ internal sealed partial class ParquetDocument : IDisposable
         CancelScan();
         _stop.Cancel();
 
-        // The workers have a reader of their own, each with a handle on the file: the file is free (it can be deleted or replaced, which Windows
-        // does not allow while it is open) only when they have closed them. They have been told to stop (the token is checked as a chunk is
-        // read, so each ends soon), and none opens another from now on: the last one to close its reader sets the event.
-        _readersClosed.Wait(CancellationToken.None); // not to be cancelled: the file has to be let go of
-        _readersClosed.Dispose();
-        lock (_file)
+        bool release;
+        lock (_gate)
         {
-            _file.Dispose();
+            // Either no reader is open now and this lets go of the file, or the last one that is open does (see ReaderClosed): never both, never none.
+            _stopped = true;
+            release = _readers == 0;
         }
 
-        _cache.Clear();
-        _stop.Dispose();
+        if (release)
+        {
+            _ = Task.Run(Release, CancellationToken.None); // not _stop.Token, which is cancelled: the file has to be let go of
+        }
+
+        return new ValueTask(_closed.Task);
+    }
+
+    private void Release()
+    {
+        try
+        {
+            lock (_file)
+            {
+                _file.Dispose();
+            }
+
+            _cache.Clear();
+            _stop.Dispose();
+        }
+        finally
+        {
+            _closed.TrySetResult();
+        }
     }
 
     /// <summary>Opens the file with a stream of its own, so that readers that work at the same time do not share a position.</summary>
@@ -449,7 +478,7 @@ internal sealed partial class ParquetDocument : IDisposable
     /// <summary>A reader for a worker, which closes it with <see cref="CloseReader"/>; none is opened once the document is disposed.</summary>
     internal ParquetFileReader OpenWorkerReader()
     {
-        // Counted under the same lock that Dispose takes to say that it is disposed: a reader is either counted before (and waited for) or refused.
+        // Counted under the same lock that Dispose takes to say that it is disposed: a reader is either counted before (and let go of by the last to close) or refused.
         lock (_gate)
         {
             if (_disposed)
@@ -457,10 +486,7 @@ internal sealed partial class ParquetDocument : IDisposable
                 throw new OperationCanceledException();
             }
 
-            if (_readers++ == 0)
-            {
-                _readersClosed.Reset();
-            }
+            _readers++;
         }
 
         try
@@ -476,12 +502,15 @@ internal sealed partial class ParquetDocument : IDisposable
 
     private void ReaderClosed()
     {
+        bool release;
         lock (_gate)
         {
-            if (--_readers == 0)
-            {
-                _readersClosed.Set();
-            }
+            release = --_readers == 0 && _stopped;
+        }
+
+        if (release)
+        {
+            Release();
         }
     }
 

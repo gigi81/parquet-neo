@@ -250,7 +250,17 @@ public class DocumentTests
             }
 
             await Task.Delay(round % 4);
-            document.Dispose();
+
+            // Whether it is awaited or waited for, the file is let go of: without a thread that waits for the workers.
+            if (round % 2 == 0)
+            {
+                await document.DisposeAsync();
+            }
+            else
+            {
+                document.Dispose();
+            }
+
             AssertFileIsFree(path);
             free++;
         }
@@ -265,10 +275,11 @@ public class DocumentTests
         string path = Sample(folder);
         var document = ParquetDocument.Open(path);
 
-        // The file is gone: the reader of a worker cannot be opened, the cells say so, and the count of readers is as it was (Dispose does not wait for it).
+        // The file is gone: the reader of a worker cannot be opened, the cells say so, and the count of readers is as it was (and disposing does not wait for it).
         File.Delete(path);
         var cell = await Read(document, 5, 0);
-        document.Dispose();
+        await document.DisposeAsync();
+        await document.DisposeAsync();
 
         await Assert.That(cell.State).IsEqualTo(CellState.Error);
         Assert.Throws<OperationCanceledException>(() => document.OpenWorkerReader());

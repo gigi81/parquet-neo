@@ -93,7 +93,7 @@ public sealed partial class MainWindow : Window
         {
             _status.Stop();
             _grid.Document = null;
-            _document?.Dispose();
+            DisposeInBackground(_document);
         };
 
         Opened += (_, _) =>
@@ -125,7 +125,7 @@ public sealed partial class MainWindow : Window
             var old = _document;
             _document = document;
             _grid.Document = document;
-            old?.Dispose();
+            DisposeInBackground(old);
             _filters.SetDocument(document);
             _appliedFilter = _filters.Signature;
             UpdateFilterButton();
@@ -143,6 +143,9 @@ public sealed partial class MainWindow : Window
             await ShowMessageAsync("This file cannot be opened", exception.Message);
         }
     }
+
+    /// <summary>The workers of a document that is let go of stop on their own time: the window does not wait for them.</summary>
+    private static void DisposeInBackground(ParquetDocument? document) => _ = document?.DisposeAsync().AsTask();
 
     private async Task ChooseFileAsync()
     {
