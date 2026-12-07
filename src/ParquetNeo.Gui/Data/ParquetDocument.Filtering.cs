@@ -113,7 +113,7 @@ internal sealed partial class ParquetDocument
                     break;
                 }
 
-                reader ??= OpenReader(Path);
+                reader ??= OpenWorkerReader();
                 scan.Done(group, ScanGroup(reader, scan, group));
             }
         }
@@ -127,7 +127,7 @@ internal sealed partial class ParquetDocument
         }
         finally
         {
-            reader?.Dispose();
+            CloseReader(reader);
             scan.WorkerEnded();
         }
     }

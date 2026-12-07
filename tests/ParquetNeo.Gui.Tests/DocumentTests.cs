@@ -221,4 +221,67 @@ public class DocumentTests
         await Assert.That(ParquetDocument.GroupOf(starts, 3)).IsEqualTo(2);
         await Assert.That(ParquetDocument.GroupOf(starts, 4)).IsEqualTo(2);
     }
+
+    /// <summary>The file can be taken exclusively (to be deleted, or replaced) as soon as the document is disposed, which Windows needs.</summary>
+    private static void AssertFileIsFree(string path)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+    }
+
+    [Test]
+    public async Task ADocumentThatIsDisposed_HasLetGoOfItsFile_WhateverItsWorkersWereDoing()
+    {
+        using var folder = new TempFolder();
+        string path = Sample(folder, rows: 300_000, groupSize: 50_000);
+
+        int free = 0;
+        for (int round = 0; round < 12; round++)
+        {
+            // Reading cells, scanning for a filter, ordering: the three kinds of workers, each with a reader of its own, are going when it is disposed.
+            var document = ParquetDocument.Open(path);
+            document.Request(0, 40, 0, document.Columns.Count - 1);
+            if (round % 3 == 1)
+            {
+                document.SetFilter(new RowFilter([new FilterCondition(document.Columns[1], FilterOperator.Contains, "name-1")]));
+            }
+            else if (round % 3 == 2)
+            {
+                document.SetSort(new SortSpec(1, round % 2 == 0));
+            }
+
+            await Task.Delay(round % 4);
+
+            // Whether it is awaited or waited for, the file is let go of: without a thread that waits for the workers.
+            if (round % 2 == 0)
+            {
+                await document.DisposeAsync();
+            }
+            else
+            {
+                document.Dispose();
+            }
+
+            AssertFileIsFree(path);
+            free++;
+        }
+
+        await Assert.That(free).IsEqualTo(12);
+    }
+
+    [Test]
+    public async Task ADocumentThatIsDisposed_OpensNoReader_AndAFileThatCannotBeOpenedLeavesNoneCounted()
+    {
+        using var folder = new TempFolder();
+        string path = Sample(folder);
+        var document = ParquetDocument.Open(path);
+
+        // The file is gone: the reader of a worker cannot be opened, the cells say so, and the count of readers is as it was (and disposing does not wait for it).
+        File.Delete(path);
+        var cell = await Read(document, 5, 0);
+        await document.DisposeAsync();
+        await document.DisposeAsync();
+
+        await Assert.That(cell.State).IsEqualTo(CellState.Error);
+        Assert.Throws<OperationCanceledException>(() => document.OpenWorkerReader());
+    }
 }
