@@ -1,10 +1,8 @@
 using System.Text;
 using ParquetNeo.Statistics;
+using MetadataStatistics = ParquetNeo.Metadata.Statistics;
 
 namespace ParquetNeo.Tests.Core.Statistics;
-
-// A namespace called Statistics would otherwise hide the Statistics type of the metadata.
-using Statistics = ParquetNeo.Metadata.Statistics;
 
 public class StatisticsCollectorTests
 {
@@ -84,7 +82,7 @@ public class StatisticsCollectorTests
 
     // ---- scalar columns ----
 
-    private static Statistics Ints(bool unsigned, params int[][] batches)
+    private static MetadataStatistics Ints(bool unsigned, params int[][] batches)
     {
         if (unsigned)
         {
@@ -159,7 +157,7 @@ public class StatisticsCollectorTests
 
     // ---- floating point ----
 
-    private static Statistics Doubles(params double[][] batches)
+    private static MetadataStatistics Doubles(params double[][] batches)
     {
         var collector = new ScalarStatistics<double, double>();
         foreach (var batch in batches) collector.Add<double>(batch);

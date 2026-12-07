@@ -2,11 +2,9 @@ using System.Text;
 using ParquetNeo.Exceptions;
 using ParquetNeo.Metadata;
 using ParquetNeo.Statistics;
+using MetadataStatistics = ParquetNeo.Metadata.Statistics;
 
 namespace ParquetNeo.Tests.Core.Statistics;
-
-// A namespace called Statistics would otherwise hide the Statistics type of the metadata.
-using Statistics = ParquetNeo.Metadata.Statistics;
 
 public class StatisticsReaderTests
 {
@@ -125,7 +123,7 @@ public class StatisticsReaderTests
         return reader.OpenRowGroup(0).GetStatistics(column);
     }
 
-    private static void Edit(ref byte[] bytes, string column, Action<Statistics> change)
+    private static void Edit(ref byte[] bytes, string column, Action<MetadataStatistics> change)
     {
         int index = TestParquetFile.Parse(bytes).Schema.FindColumn([column])!.ColumnIndex;
         bytes = FooterEditor.Rewrite(bytes, f => change(f.RowGroups[0].Columns[index].MetaData!.Statistics!));
