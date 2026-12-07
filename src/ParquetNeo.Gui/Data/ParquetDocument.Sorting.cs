@@ -267,7 +267,7 @@ internal sealed partial class ParquetDocument
                     int group = _groups[slot];
                     var chunk = _document._cache.TryGet(new ChunkKey(group, _column.Index), out var cached)
                         ? cached
-                        : ChunkLoader.Load(reader ??= OpenReader(_document.Path), group, _column, _cancel.Token);
+                        : ChunkLoader.Load(reader ??= _document.OpenWorkerReader(), group, _column, _cancel.Token);
                     Fill(group, chunk);
                     lock (_lock)
                     {
@@ -287,7 +287,7 @@ internal sealed partial class ParquetDocument
             }
             finally
             {
-                reader?.Dispose();
+                _document.CloseReader(reader);
                 bool last;
                 lock (_lock)
                 {

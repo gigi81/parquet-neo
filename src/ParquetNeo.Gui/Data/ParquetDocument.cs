@@ -38,6 +38,7 @@ internal sealed partial class ParquetDocument : IDisposable
     public const long DefaultCacheBytes = 256L * 1024 * 1024;
 
     private const int MaxWorkers = 4;
+    private static readonly TimeSpan CloseTimeout = TimeSpan.FromSeconds(10);
 
     private readonly Lock _gate = new();
     private readonly CancellationTokenSource _stop = new();
@@ -52,6 +53,7 @@ internal sealed partial class ParquetDocument : IDisposable
     private ChunkKey[] _order = [];
     private (int, int, int, int, int) _lastRequest = (-1, -1, -1, -1, 0);
     private int _workers;
+    private int _readers; // the readers of the workers that are open: what Dispose waits for
     private bool _disposed;
 
     private ParquetDocument(string path, ParquetFileReader file, long fileSize, long cacheBytes)
@@ -412,8 +414,13 @@ internal sealed partial class ParquetDocument : IDisposable
             _order = [];
         }
 
+        Interlocked.MemoryBarrier();
         CancelScan();
         _stop.Cancel();
+
+        // The workers have a reader of their own, each with a handle on the file: the file is free (it can be deleted or replaced, which Windows
+        // does not allow while it is open) only when they have closed them, which is when the chunk they are reading is done.
+        SpinWait.SpinUntil(() => Volatile.Read(ref _readers) == 0, CloseTimeout);
         lock (_file)
         {
             _file.Dispose();
@@ -435,6 +442,36 @@ internal sealed partial class ParquetDocument : IDisposable
         {
             stream.Dispose();
             throw;
+        }
+    }
+
+    /// <summary>A reader for a worker, which closes it with <see cref="CloseReader"/>; none is opened once the document is disposed.</summary>
+    private ParquetFileReader OpenWorkerReader()
+    {
+        Interlocked.Increment(ref _readers);
+        try
+        {
+            if (Volatile.Read(ref _disposed))
+            {
+                throw new OperationCanceledException();
+            }
+
+            return OpenReader(Path);
+        }
+        catch
+        {
+            Interlocked.Decrement(ref _readers);
+            throw;
+        }
+    }
+
+    /// <summary>Closes the reader of a worker.</summary>
+    private void CloseReader(ParquetFileReader? reader)
+    {
+        if (reader is not null)
+        {
+            reader.Dispose();
+            Interlocked.Decrement(ref _readers);
         }
     }
 
@@ -463,7 +500,7 @@ internal sealed partial class ParquetDocument : IDisposable
                 ColumnChunk chunk;
                 try
                 {
-                    reader ??= OpenReader(Path);
+                    reader ??= OpenWorkerReader();
                     chunk = ChunkLoader.Load(reader, key.Group, Columns[key.Column], _stop.Token);
                 }
                 catch (OperationCanceledException)
@@ -491,7 +528,7 @@ internal sealed partial class ParquetDocument : IDisposable
         }
         finally
         {
-            reader?.Dispose();
+            CloseReader(reader);
         }
     }
 }
